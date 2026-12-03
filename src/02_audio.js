@@ -189,6 +189,11 @@ const OWN_K = 0.93, MIX_TRIM = 1.6, GUN_TRIM = 0.39, BANK_K = 1.15, BLAST_K = 0.
 // SF2's reload cues (ClipIn / ClipOut / Slide: 0.75 × modulator 1.4 = 1.05) sit just under its fire cue (1.13); our 0.8 had them
 // 7 dB over that once the compressor stopped squeezing them (an M4 reload peaked at +2.8 dBFS in tools/_audiofight.mjs)
 const MECH_K = GUN_TRIM * 1.05 / 1.13 / 0.8;
+// v68j a finished sound unplugs itself. Chrome keeps a finished sound's nodes wired into the shared buses until the next JS
+// garbage collection, and its audio thread still walks every one of them each 128-sample block: after a minute of grenade
+// fight thousands had piled up and the audio clock fell to half real time (crackling, then near silence) until a GC came
+// (tools/_fxstress.mjs: a forced GC every 5 s kept the clock at 1.0×). unplug: when the source ends; AudioEngine._drop: after a time.
+const unplug = (src, ...nodes) => src.addEventListener('ended', () => { src.disconnect(); for (const n of nodes) if (n) n.disconnect(); }, { once: true });
 class AudioEngine {
   static banks = {};
   static banksReady = false;
@@ -338,7 +343,7 @@ class AudioEngine {
   // one recorded clip into a bus (rate also shifts pitch; delay in seconds)
   _one(buf, out, gain, rate = 1, delay = 0) {
     const ctx = this.ctx, s = ctx.createBufferSource(), g = ctx.createGain();
-    s.buffer = buf; s.playbackRate.value = rate; g.gain.value = gain; s.connect(g); g.connect(out); s.start(ctx.currentTime + delay);
+    s.buffer = buf; s.playbackRate.value = rate; g.gain.value = gain; s.connect(g); g.connect(out); s.start(ctx.currentTime + delay); unplug(s, g);
     return s;
   }
 
@@ -432,8 +437,12 @@ class AudioEngine {
     const wall = performance.now(), last = this.wdLast; this.wdLast = { wall, t: ctx.currentTime };
     if (ctx.state !== 'running' || document.hidden) { this.stallTicks = 0; return; }
     if (last && wall - last.wall > 300 && wall - last.wall < 3000) {
-      this.stallTicks = ctx.currentTime - last.t < 0.02 ? (this.stallTicks || 0) + 1 : 0;
+      const rate = (ctx.currentTime - last.t) / ((wall - last.wall) / 1000);
+      this.stallTicks = rate < 0.04 ? (this.stallTicks || 0) + 1 : 0;
       if (this.stallTicks >= 3) { this.stallTicks = 0; this._restart('clock stopped'); return; }
+      // v68j a clock running well under real time (the audio thread can't keep up: crackling, then near silence) — 8 ticks ≈ 4 s
+      this.slowTicks = rate < 0.6 ? (this.slowTicks || 0) + 1 : 0;
+      if (this.slowTicks >= 8) { this.slowTicks = 0; this._log('slow', rate.toFixed(2)); this._restart('clock slow'); return; }
     }
     const pre = this._peak(this.probe), out = this._peak(this.probeOut), inp = this.master.gain.value > 0.01 ? this._peak(this.probeIn) : 0;
     this.muteTicks = (pre < 1e-5 || out < 1e-5) && inp > 0.02 && Number.isFinite(inp) ? (this.muteTicks || 0) + 1 : 0;
@@ -531,15 +540,18 @@ class AudioEngine {
   }
 
   // Generic output bus for live-synth SFX.
-  _bus(pos, send = 0.3, ref = 4, lowpass = 0, roll = 1.1, hrtf = false) {
-    const g = this.ctx.createGain();
+  // (v68j its sounds are all short: the bus unplugs itself after `life` s)
+  _bus(pos, send = 0.3, ref = 4, lowpass = 0, roll = 1.1, hrtf = false, life = 6) {
+    const g = this.ctx.createGain(), nodes = [g];
     let node = g;
-    if (lowpass) { const f = this._filter('lowpass', lowpass, 0.7); node.connect(f); node = f; }
-    if (pos) { const p = this._panner(pos, ref, roll, hrtf); node.connect(p); node = p; }
+    if (lowpass) { const f = this._filter('lowpass', lowpass, 0.7); node.connect(f); node = f; nodes.push(f); }
+    if (pos) { const p = this._panner(pos, ref, roll, hrtf); node.connect(p); node = p; nodes.push(p); }
     node.connect(this.dry);
-    if (send > 0) { const s = this.ctx.createGain(); s.gain.value = send * this.acoustics.wet * 2.6; node.connect(s); s.connect(this.reverbIn); }
+    if (send > 0) { const s = this.ctx.createGain(); s.gain.value = send * this.acoustics.wet * 2.6; node.connect(s); s.connect(this.reverbIn); nodes.push(s); }
+    this._drop(nodes, life);
     return g;
   }
+  _drop(nodes, life) { setTimeout(() => { for (const n of nodes) n.disconnect(); }, life * 1000); }
 
   // Pre-rendered layered bank playback with distance modelling.
   playBank(name, pos = null, o = {}) {
@@ -557,20 +569,20 @@ class AudioEngine {
     const buf = pick(bank), src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rand(0.965, 1.035) * (o.rate || 1);
     const g = ctx.createGain(); g.gain.value = gain;
     src.connect(g);
-    let node = g, delay = 0, send = this.acoustics.wet * (o.send ?? 1), echo = this.acoustics.echo * 0.8 * (o.echo ?? 1);
+    const chain = [g]; let node = g, delay = 0, send = this.acoustics.wet * (o.send ?? 1), echo = this.acoustics.echo * 0.8 * (o.echo ?? 1);
     const dur = buf.duration / src.playbackRate.value;
     if (pos) {
       let f = o.att ? (d <= o.att.lpMin ? 20000 : 20000 * Math.exp(-2.4 * (d - o.att.lpMin) / (o.att.lpMax - o.att.lpMin))) : clamp(20000 * Math.exp(-d / (o.lpDist || 42)), o.lpMin || 1200, 20000);
       if (o.occl) f = Math.min(f, 1000);
-      if (f < 19000) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = f; node.connect(lp); node = lp; }
-      const pn = this._panner(pos, ref, roll, false, Math.min(dur, 1.5)); node.connect(pn); node = pn;
+      if (f < 19000) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = f; node.connect(lp); node = lp; chain.push(lp); }
+      const pn = this._panner(pos, ref, roll, false, Math.min(dur, 1.5)); node.connect(pn); node = pn; chain.push(pn);
       send *= 1 + clamp(d / 45, 0, 1.4); echo *= 1 + clamp(d / 60, 0, 1.0);
       if (d > 18) delay = Math.min(d / 343, 0.3);
     }
     node.connect(o.chain ? this.ownIn : this.dry);
-    if (send > 0.002) { const s = ctx.createGain(); s.gain.value = send; node.connect(s); s.connect(this.reverbIn); }
-    if (echo > 0.002) { const e = ctx.createGain(); e.gain.value = echo; node.connect(e); e.connect(this.echoIn); }
-    src.start(t + delay);
+    if (send > 0.002) { const s = ctx.createGain(); s.gain.value = send; node.connect(s); s.connect(this.reverbIn); chain.push(s); }
+    if (echo > 0.002) { const e = ctx.createGain(); e.gain.value = echo; node.connect(e); e.connect(this.echoIn); chain.push(e); }
+    src.start(t + delay); unplug(src, ...chain);
     const v = { src, g, t0: t + delay, end: t + delay + dur, loud }; this.voiceList.push(v);
     if (o.chain) { // v68i a gun's own successive shots: older tails make room (fade 80 ms) once MIX.chain newer ones play
       const c = this.chain ||= []; for (let i = c.length - 1; i >= 0; i--) if (c[i].end <= t) c.splice(i, 1);
@@ -610,7 +622,7 @@ class AudioEngine {
     const o = ctx.createOscillator(), e = ctx.createGain(); o.type = 'sine';
     o.frequency.setValueAtTime(72, t); o.frequency.exponentialRampToValueAtTime(34, t + 0.11);
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(0.55 * g, t + 0.003); e.gain.setTargetAtTime(0, t + 0.02, 0.05 + g * 0.03);
-    o.connect(e); e.connect(out); o.start(t); o.stop(t + 0.45);
+    o.connect(e); e.connect(out); o.start(t); o.stop(t + 0.45); unplug(o, e);
   }
 
   // Explosions carry across the whole map: large refDistance + an extra sub-bass rumble that barely attenuates.
@@ -642,12 +654,12 @@ class AudioEngine {
   // fade in over 0.5 s, hold 7 s and fade out over 2 s. One piece at a time.
   music(kind) {
     if (!this.ctx) return;
-    if (this.musicOut) { const g = this.musicOut.gain, t0 = this.ctx.currentTime; g.cancelScheduledValues(t0); g.setTargetAtTime(0, t0, 0.15); }
+    if (this.musicOut) { const g = this.musicOut.gain, t0 = this.ctx.currentTime; g.cancelScheduledValues(t0); g.setTargetAtTime(0, t0, 0.15); this._drop([this.musicOut], 1.5); }
     const ctx = this.ctx, t = ctx.currentTime + 0.05, out = this.musicOut = ctx.createGain(), mf = (n) => 440 * Math.pow(2, (n - 69) / 12);
     out.connect(this.dry); out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.32, t + 0.5);
-    const len = kind === 'start' ? 8 : 7.5; out.gain.setValueAtTime(0.32, t + len - 2); out.gain.linearRampToValueAtTime(0, t + len);
+    const len = kind === 'start' ? 8 : 7.5; this._drop([out], len + 1); out.gain.setValueAtTime(0.32, t + len - 2); out.gain.linearRampToValueAtTime(0, t + len);
     const note = (n, at, dur, type = 'triangle', peak = 0.5) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = mf(n);
-      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(peak, t + at + 0.02); g.gain.setTargetAtTime(0, t + at + dur * 0.6, dur * 0.25); o.connect(g); g.connect(out); o.start(t + at); o.stop(t + at + dur + 0.6); };
+      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(peak, t + at + 0.02); g.gain.setTargetAtTime(0, t + at + dur * 0.6, dur * 0.25); o.connect(g); g.connect(out); o.start(t + at); o.stop(t + at + dur + 0.6); unplug(o, g); };
     const drum = (at, f = 70, peak = 0.9) => this._osc('sine', t + at, f * 1.8, f, 0.18, out, peak, 0.002);
     const pad = (ns, at, dur) => { for (const n of ns) { note(n, at, dur, 'sawtooth', 0.05); note(n + 0.08, at, dur, 'sawtooth', 0.05); } };
     if (kind === 'start') { // D minor, 96 bpm: a steady pulse, the figure climbing, a held chord
@@ -667,12 +679,12 @@ class AudioEngine {
     const o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t);
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
-    this._env(g.gain, t, peak, attack, dur); o.connect(g); g.connect(out); o.start(t); o.stop(t + attack + dur + 0.05);
+    this._env(g.gain, t, peak, attack, dur); o.connect(g); g.connect(out); o.start(t); o.stop(t + attack + dur + 0.05); unplug(o, g);
     return o;
   }
   _nb(t, out, type, freq, q, peak, attack, decay, rate = 1) {
     const s = this._noiseSrc(t, attack + decay, rate), f = this._filter(type, freq, q), g = this.ctx.createGain();
-    this._env(g.gain, t, peak, attack, decay); s.connect(f); f.connect(g); g.connect(out);
+    this._env(g.gain, t, peak, attack, decay); s.connect(f); f.connect(g); g.connect(out); unplug(s, f, g);
     return f;
   }
 
@@ -682,7 +694,7 @@ class AudioEngine {
   // same sound a little louder (no "kill success" jingle); headshots add a short bone crack.
   hit(kind) {
     if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime, out = ctx.createGain(); out.gain.value = 0.7; out.connect(this.dry);
+    const ctx = this.ctx, t = ctx.currentTime, out = ctx.createGain(); out.gain.value = 0.7; out.connect(this.dry); this._drop([out], 4);
     if (kind === 'shield') { this._osc('sine', t, 1200, 1800, 0.12, out, 0.16); this._osc('sine', t, 2400, 3000, 0.1, out, 0.07); return; }
     // v58 damage models: Apex shield hit (dry plastic tick), shield break (glassy crack), Evo level up; SF2 helmet knocked off (ping)
     if (kind === 'armor') { this._nb(t, out, 'bandpass', 3400, 2, 0.32, 0.0005, 0.02); this._osc('triangle', t, 2200, 1900, 0.035, out, 0.18, 0.0008); return; }
@@ -692,7 +704,7 @@ class AudioEngine {
     const S2 = HIT_SOUNDS[Settings.data.hitSound] && HIT_SOUNDS[Settings.data.hitSound].sf2 && this._s('sf2_hit');
     if (S2) { // v64e SF2: bullet_hit_2d_03 (its cue: volume 1.5–2); the killing hit is HitDead_cue (Bullet_flesh_0x at pitch 0.8) and kill3_New
       // v67m at SF2's own levels against the shot (SF2_FB_K: our close shot 0.95 ≙ an M4's 1.13), on the feedback bus (see _buildBus)
-      const fo = this.ctx.createGain(); fo.gain.value = SF2_FB_K; fo.connect(this.fb);
+      const fo = this.ctx.createGain(); fo.gain.value = SF2_FB_K; fo.connect(this.fb); this._drop([fo], 4);
       if (kind === 'kill') { const d = this._s('sf2_hitdead'), k = !this._s('kfb_default') && this._s('sf2_kill'); if (d) this._one(pick(d), fo, 1.0, 0.8); if (k) this._one(pick(k), fo, 1.0); } // (the kill's own sound: killFeedback)
       else this._one(this._hitHead(S2[0]), fo, 1.5 + Math.random() * 0.5, 0.98 + Math.random() * 0.04);
       return;
@@ -711,7 +723,7 @@ class AudioEngine {
   killFeedback(tier) {
     if (!this.ctx || !(HIT_SOUNDS[Settings.data.hitSound] && HIT_SOUNDS[Settings.data.hitSound].sf2)) return;
     const l = this._s('kfb_' + tier) || this._s('kfb_default'); if (!l) return;
-    const out = this.ctx.createGain(); out.gain.value = SF2_FB_K; out.connect(this.fb || this.dry); this._one(l[0], out, 1.0); // (v67m the feedback bus, SF2's level: the wave as it is)
+    const out = this.ctx.createGain(); out.gain.value = SF2_FB_K; out.connect(this.fb || this.dry); this._one(l[0], out, 1.0); this._drop([out], l[0].duration + 1); // (v67m the feedback bus, SF2's level: the wave as it is)
   }
   // v67n SF2's kill announcer (SFKillVoice: one line per kill, the kill's strongest message — the emblems are in that order) and its
   // UX cues: the in-game challenge pop-up (Cue_Challenge_InGamePopUp, volume 2.0) and the level-up (Cue_HUDLevelUp). On the
@@ -723,7 +735,7 @@ class AudioEngine {
     for (const e of emblems) { const l = V[e] && this._s('annc_' + V[e]); if (l) { this._ux(l[0], 1.0, 0.12); return; } }
   }
   uxCue(k) { const l = this._s(k === 'challenge' ? 'ui_challenge' : 'ui_levelup'); if (l) this._ux(l[0], k === 'challenge' ? 2.0 : 1.0); }
-  _ux(buf, vol, delay = 0) { const o = this.ctx.createGain(); o.gain.value = SF2_FB_K; o.connect(this.fb || this.dry); this._one(buf, o, vol, 1, delay); }
+  _ux(buf, vol, delay = 0) { const o = this.ctx.createGain(); o.gain.value = SF2_FB_K; o.connect(this.fb || this.dry); this._one(buf, o, vol, 1, delay); this._drop([o], buf.duration + delay + 1); }
   // v64g bullet_hit_2d_03 carries a second sound after the hit (user 10-28: a man's odd laugh, from 0.40 s): only its first 0.37 s,
   // faded out over the last 25 ms (its RMS: the hit 0.04–0.36 s, down to −36 dB at 0.38, the other sound rising again at 0.40)
   _hitHead(buf) {
@@ -759,14 +771,14 @@ class AudioEngine {
   // 5 = a short high caption swipe (lucky bonus)
   emblem(tier = 0) {
     if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime + 0.005, dur = tier === 5 ? 0.18 : 0.26 + tier * 0.03, out = ctx.createGain(); out.gain.value = 0.5; out.connect(this.dry);
+    const ctx = this.ctx, t = ctx.currentTime + 0.005, dur = tier === 5 ? 0.18 : 0.26 + tier * 0.03, out = ctx.createGain(); out.gain.value = 0.5; out.connect(this.dry); this._drop([out], 2);
     const layer = (f0, f1, f2, q, peak, panFrom, panTo, len) => {
       const src = this._noiseSrc(t, len), bp = ctx.createBiquadFilter(), g = ctx.createGain(), pn = ctx.createStereoPanner();
       bp.type = 'bandpass'; bp.Q.value = q;
       bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + len * 0.6); bp.frequency.exponentialRampToValueAtTime(f2, t + len);
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + len * 0.55); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
       pn.pan.setValueAtTime(panFrom, t); pn.pan.linearRampToValueAtTime(panTo, t + len);
-      src.connect(bp); bp.connect(g); g.connect(pn); pn.connect(out);
+      src.connect(bp); bp.connect(g); g.connect(pn); pn.connect(out); unplug(src, bp, g, pn);
     };
     const bright = 1 + tier * 0.12;
     if (tier === 5) { layer(1800, 6500, 3000, 2.2, 0.5, -0.7, 0.7, dur); return; } // caption swipe
@@ -774,7 +786,7 @@ class AudioEngine {
     layer(2000, 7000 * bright, 3500, 3, 0.18, -0.5, 0.6, dur * 0.85); // air on top
     const o = ctx.createOscillator(), og = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(90, t + dur * 0.4); o.frequency.exponentialRampToValueAtTime(45, t + dur + 0.15);
     og.gain.setValueAtTime(0, t + dur * 0.4); og.gain.linearRampToValueAtTime(0.25 + tier * 0.04, t + dur * 0.55); og.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.2);
-    o.connect(og); og.connect(out); o.start(t + dur * 0.4); o.stop(t + dur + 0.25); // soft low "landing" under the whoosh
+    o.connect(og); og.connect(out); o.start(t + dur * 0.4); o.stop(t + dur + 0.25); unplug(o, og); // soft low "landing" under the whoosh
   }
 
 
@@ -813,7 +825,7 @@ class AudioEngine {
   breath(vol) {
     if (!this.ctx || vol <= 0.01) return;
     const b = this._s('sf2_breath'); if (!b) return;
-    this._one(pick(b), this._bus(null, 0, 1), 0.55 * vol, 0.97 + Math.random() * 0.06);
+    const buf = pick(b); this._one(buf, this._bus(null, 0, 1, 0, 1.1, false, buf.duration + 1), 0.55 * vol, 0.97 + Math.random() * 0.06);
   }
 
   land(pos, surface, strength) {
@@ -886,7 +898,7 @@ class AudioEngine {
   _radio(t, beeps, gain = 1, squelch = true) {
     const ctx = this.ctx, hp = this._filter('highpass', 350, 0.7), lp = this._filter('lowpass', 3200, 0.9), sh = ctx.createWaveShaper(), g = ctx.createGain();
     sh.curve = AudioEngine.tanhCurve(2.2); g.gain.value = 0.55 * gain;
-    hp.connect(lp); lp.connect(sh); sh.connect(g); g.connect(this._bus(null, 0.04));
+    hp.connect(lp); lp.connect(sh); sh.connect(g); g.connect(this._bus(null, 0.04)); this._drop([hp, lp, sh, g], 6);
     if (squelch) { this._nb(t, hp, 'bandpass', 2200, 0.6, 0.5, 0.002, 0.045); const end = beeps[beeps.length - 1]; this._nb(t + end[0] + end[2] + 0.02, hp, 'bandpass', 1800, 0.6, 0.35, 0.002, 0.07); }
     for (const [dt, f, d] of beeps) { this._osc('square', t + dt, f, f, d, hp, 0.28, 0.003); this._osc('sine', t + dt, f * 2, f * 2, d * 0.8, hp, 0.06, 0.003); }
   }
@@ -905,7 +917,7 @@ class AudioEngine {
     const t = this.ctx.currentTime, out = this._bus(pos, 0.1, 3);
     const s = this._noiseSrc(t, 3.5), f = this._filter('bandpass', 2600, 0.6), g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.15); g.gain.setTargetAtTime(0, t + 1.2, 0.8);
-    s.connect(f); f.connect(g); g.connect(out);
+    s.connect(f); f.connect(g); g.connect(out); unplug(s, f, g);
     this._nb(t, out, 'lowpass', 400, 0.8, 0.5, 0.002, 0.1);
   }
 
@@ -958,7 +970,7 @@ class AudioEngine {
   hurt() { if (!this.ctx) return; const t = this.ctx.currentTime, out = this._bus(null, 0.04); this._osc('sine', t, 140, 55, 0.2, out, 0.7); this._nb(t, out, 'lowpass', 500, 0.7, 0.5, 0.003, 0.12); }
   death() { if (!this.ctx) return; const t = this.ctx.currentTime, out = this._bus(null, 0.3); this._osc('sawtooth', t, 180, 40, 0.9, out, 0.25, 0.01); this._osc('sine', t, 90, 30, 1.2, out, 0.6, 0.01); }
   // v64e SF2's HUD weapon switch tick (hud_switch05), played with every switch of your own weapon
-  weaponSwitch() { if (!this.ctx) return; const l = this._s('sf2_switch'); if (l) this._one(l[0], this._bus(null, 0), 0.6); }
+  weaponSwitch() { if (!this.ctx) return; const l = this._s('sf2_switch'); if (l) this._one(l[0], this._bus(null, 0, 4, 0, 1.1, false, l[0].duration + 1), 0.6); }
   uiClick() { if (!this.ctx) return; const t = this.ctx.currentTime, out = this._bus(null, 0); this._osc('square', t, 1400, 1300, 0.03, out, 0.05); }
 
   setAmbience(kind) {

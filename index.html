@@ -5313,6 +5313,10 @@ var GUN_TRIM = 0.39;
 var BANK_K = 1.15;
 var BLAST_K = 0.85;
 var MECH_K = GUN_TRIM * 1.05 / 1.13 / 0.8;
+var unplug = /* @__PURE__ */ __name((src, ...nodes) => src.addEventListener("ended", () => {
+  src.disconnect();
+  for (const n of nodes) if (n) n.disconnect();
+}, { once: true }), "unplug");
 var AudioEngine = class _AudioEngine {
   static {
     __name(this, "AudioEngine");
@@ -5620,6 +5624,7 @@ var AudioEngine = class _AudioEngine {
     s.connect(g);
     g.connect(out);
     s.start(ctx.currentTime + delay);
+    unplug(s, g);
     return s;
   }
   init() {
@@ -5820,10 +5825,18 @@ var AudioEngine = class _AudioEngine {
       return;
     }
     if (last && wall - last.wall > 300 && wall - last.wall < 3e3) {
-      this.stallTicks = ctx.currentTime - last.t < 0.02 ? (this.stallTicks || 0) + 1 : 0;
+      const rate = (ctx.currentTime - last.t) / ((wall - last.wall) / 1e3);
+      this.stallTicks = rate < 0.04 ? (this.stallTicks || 0) + 1 : 0;
       if (this.stallTicks >= 3) {
         this.stallTicks = 0;
         this._restart("clock stopped");
+        return;
+      }
+      this.slowTicks = rate < 0.6 ? (this.slowTicks || 0) + 1 : 0;
+      if (this.slowTicks >= 8) {
+        this.slowTicks = 0;
+        this._log("slow", rate.toFixed(2));
+        this._restart("clock slow");
         return;
       }
     }
@@ -5982,18 +5995,21 @@ var AudioEngine = class _AudioEngine {
     return p;
   }
   // Generic output bus for live-synth SFX.
-  _bus(pos, send = 0.3, ref = 4, lowpass = 0, roll = 1.1, hrtf = false) {
-    const g = this.ctx.createGain();
+  // (v68j its sounds are all short: the bus unplugs itself after `life` s)
+  _bus(pos, send = 0.3, ref = 4, lowpass = 0, roll = 1.1, hrtf = false, life = 6) {
+    const g = this.ctx.createGain(), nodes = [g];
     let node = g;
     if (lowpass) {
       const f = this._filter("lowpass", lowpass, 0.7);
       node.connect(f);
       node = f;
+      nodes.push(f);
     }
     if (pos) {
       const p = this._panner(pos, ref, roll, hrtf);
       node.connect(p);
       node = p;
+      nodes.push(p);
     }
     node.connect(this.dry);
     if (send > 0) {
@@ -6001,8 +6017,15 @@ var AudioEngine = class _AudioEngine {
       s.gain.value = send * this.acoustics.wet * 2.6;
       node.connect(s);
       s.connect(this.reverbIn);
+      nodes.push(s);
     }
+    this._drop(nodes, life);
     return g;
+  }
+  _drop(nodes, life) {
+    setTimeout(() => {
+      for (const n of nodes) n.disconnect();
+    }, life * 1e3);
   }
   // Pre-rendered layered bank playback with distance modelling.
   playBank(name, pos = null, o = {}) {
@@ -6025,6 +6048,7 @@ var AudioEngine = class _AudioEngine {
     const g = ctx.createGain();
     g.gain.value = gain;
     src.connect(g);
+    const chain = [g];
     let node = g, delay = 0, send = this.acoustics.wet * (o.send ?? 1), echo = this.acoustics.echo * 0.8 * (o.echo ?? 1);
     const dur = buf.duration / src.playbackRate.value;
     if (pos) {
@@ -6036,10 +6060,12 @@ var AudioEngine = class _AudioEngine {
         lp.frequency.value = f;
         node.connect(lp);
         node = lp;
+        chain.push(lp);
       }
       const pn = this._panner(pos, ref, roll, false, Math.min(dur, 1.5));
       node.connect(pn);
       node = pn;
+      chain.push(pn);
       send *= 1 + clamp(d / 45, 0, 1.4);
       echo *= 1 + clamp(d / 60, 0, 1);
       if (d > 18) delay = Math.min(d / 343, 0.3);
@@ -6050,14 +6076,17 @@ var AudioEngine = class _AudioEngine {
       s.gain.value = send;
       node.connect(s);
       s.connect(this.reverbIn);
+      chain.push(s);
     }
     if (echo > 2e-3) {
       const e = ctx.createGain();
       e.gain.value = echo;
       node.connect(e);
       e.connect(this.echoIn);
+      chain.push(e);
     }
     src.start(t + delay);
+    unplug(src, ...chain);
     const v = { src, g, t0: t + delay, end: t + delay + dur, loud };
     this.voiceList.push(v);
     if (o.chain) {
@@ -6121,6 +6150,7 @@ var AudioEngine = class _AudioEngine {
     e.connect(out);
     o.start(t);
     o.stop(t + 0.45);
+    unplug(o, e);
   }
   // Explosions carry across the whole map: large refDistance + an extra sub-bass rumble that barely attenuates.
   explosion(kind, pos) {
@@ -6174,12 +6204,14 @@ var AudioEngine = class _AudioEngine {
       const g = this.musicOut.gain, t0 = this.ctx.currentTime;
       g.cancelScheduledValues(t0);
       g.setTargetAtTime(0, t0, 0.15);
+      this._drop([this.musicOut], 1.5);
     }
     const ctx = this.ctx, t = ctx.currentTime + 0.05, out = this.musicOut = ctx.createGain(), mf = /* @__PURE__ */ __name((n) => 440 * Math.pow(2, (n - 69) / 12), "mf");
     out.connect(this.dry);
     out.gain.setValueAtTime(0, t);
     out.gain.linearRampToValueAtTime(0.32, t + 0.5);
     const len = kind === "start" ? 8 : 7.5;
+    this._drop([out], len + 1);
     out.gain.setValueAtTime(0.32, t + len - 2);
     out.gain.linearRampToValueAtTime(0, t + len);
     const note = /* @__PURE__ */ __name((n, at, dur, type = "triangle", peak = 0.5) => {
@@ -6193,6 +6225,7 @@ var AudioEngine = class _AudioEngine {
       g.connect(out);
       o.start(t + at);
       o.stop(t + at + dur + 0.6);
+      unplug(o, g);
     }, "note");
     const drum = /* @__PURE__ */ __name((at, f = 70, peak = 0.9) => this._osc("sine", t + at, f * 1.8, f, 0.18, out, peak, 2e-3), "drum");
     const pad = /* @__PURE__ */ __name((ns, at, dur) => {
@@ -6235,6 +6268,7 @@ var AudioEngine = class _AudioEngine {
     g.connect(out);
     o.start(t);
     o.stop(t + attack + dur + 0.05);
+    unplug(o, g);
     return o;
   }
   _nb(t, out, type, freq, q, peak, attack, decay, rate = 1) {
@@ -6243,6 +6277,7 @@ var AudioEngine = class _AudioEngine {
     s.connect(f);
     f.connect(g);
     g.connect(out);
+    unplug(s, f, g);
     return f;
   }
   // COD-style hit confirmation — dry, crisp and WIDE: every layer is doubled into a left and a right voice
@@ -6254,6 +6289,7 @@ var AudioEngine = class _AudioEngine {
     const ctx = this.ctx, t = ctx.currentTime, out = ctx.createGain();
     out.gain.value = 0.7;
     out.connect(this.dry);
+    this._drop([out], 4);
     if (kind === "shield") {
       this._osc("sine", t, 1200, 1800, 0.12, out, 0.16);
       this._osc("sine", t, 2400, 3e3, 0.1, out, 0.07);
@@ -6284,6 +6320,7 @@ var AudioEngine = class _AudioEngine {
       const fo = this.ctx.createGain();
       fo.gain.value = SF2_FB_K;
       fo.connect(this.fb);
+      this._drop([fo], 4);
       if (kind === "kill") {
         const d = this._s("sf2_hitdead"), k2 = !this._s("kfb_default") && this._s("sf2_kill");
         if (d) this._one(pick(d), fo, 1, 0.8);
@@ -6325,6 +6362,7 @@ var AudioEngine = class _AudioEngine {
     out.gain.value = SF2_FB_K;
     out.connect(this.fb || this.dry);
     this._one(l[0], out, 1);
+    this._drop([out], l[0].duration + 1);
   }
   // v67n SF2's kill announcer (SFKillVoice: one line per kill, the kill's strongest message — the emblems are in that order) and its
   // UX cues: the in-game challenge pop-up (Cue_Challenge_InGamePopUp, volume 2.0) and the level-up (Cue_HUDLevelUp). On the
@@ -6364,6 +6402,7 @@ var AudioEngine = class _AudioEngine {
     o.gain.value = SF2_FB_K;
     o.connect(this.fb || this.dry);
     this._one(buf, o, vol, 1, delay);
+    this._drop([o], buf.duration + delay + 1);
   }
   // v64g bullet_hit_2d_03 carries a second sound after the hit (user 10-28: a man's odd laugh, from 0.40 s): only its first 0.37 s,
   // faded out over the last 25 ms (its RMS: the hit 0.04–0.36 s, down to −36 dB at 0.38, the other sound rising again at 0.40)
@@ -6406,6 +6445,7 @@ var AudioEngine = class _AudioEngine {
     const ctx = this.ctx, t = ctx.currentTime + 5e-3, dur = tier === 5 ? 0.18 : 0.26 + tier * 0.03, out = ctx.createGain();
     out.gain.value = 0.5;
     out.connect(this.dry);
+    this._drop([out], 2);
     const layer = /* @__PURE__ */ __name((f0, f1, f2, q, peak, panFrom, panTo, len) => {
       const src = this._noiseSrc(t, len), bp = ctx.createBiquadFilter(), g = ctx.createGain(), pn = ctx.createStereoPanner();
       bp.type = "bandpass";
@@ -6422,6 +6462,7 @@ var AudioEngine = class _AudioEngine {
       bp.connect(g);
       g.connect(pn);
       pn.connect(out);
+      unplug(src, bp, g, pn);
     }, "layer");
     const bright = 1 + tier * 0.12;
     if (tier === 5) {
@@ -6441,6 +6482,7 @@ var AudioEngine = class _AudioEngine {
     og.connect(out);
     o.start(t + dur * 0.4);
     o.stop(t + dur + 0.25);
+    unplug(o, og);
   }
   // Footsteps: dry, strictly positional (HRTF + inverse distance); o.pitch = per-soldier timbre, o.occluded = heard through a wall.
   footstep(pos, surface = "concrete", loud = 1, o = {}) {
@@ -6496,7 +6538,8 @@ var AudioEngine = class _AudioEngine {
     if (!this.ctx || vol <= 0.01) return;
     const b = this._s("sf2_breath");
     if (!b) return;
-    this._one(pick(b), this._bus(null, 0, 1), 0.55 * vol, 0.97 + Math.random() * 0.06);
+    const buf = pick(b);
+    this._one(buf, this._bus(null, 0, 1, 0, 1.1, false, buf.duration + 1), 0.55 * vol, 0.97 + Math.random() * 0.06);
   }
   land(pos, surface, strength) {
     if (!this.ctx || !this._sfx(pos, 45, 0.3)) return;
@@ -6679,6 +6722,7 @@ var AudioEngine = class _AudioEngine {
     lp.connect(sh);
     sh.connect(g);
     g.connect(this._bus(null, 0.04));
+    this._drop([hp, lp, sh, g], 6);
     if (squelch) {
       this._nb(t, hp, "bandpass", 2200, 0.6, 0.5, 2e-3, 0.045);
       const end = beeps[beeps.length - 1];
@@ -6713,6 +6757,7 @@ var AudioEngine = class _AudioEngine {
     s.connect(f);
     f.connect(g);
     g.connect(out);
+    unplug(s, f, g);
     this._nb(t, out, "lowpass", 400, 0.8, 0.5, 2e-3, 0.1);
   }
   knifeSwing(pos = null) {
@@ -6787,7 +6832,7 @@ var AudioEngine = class _AudioEngine {
   weaponSwitch() {
     if (!this.ctx) return;
     const l = this._s("sf2_switch");
-    if (l) this._one(l[0], this._bus(null, 0), 0.6);
+    if (l) this._one(l[0], this._bus(null, 0, 4, 0, 1.1, false, l[0].duration + 1), 0.6);
   }
   uiClick() {
     if (!this.ctx) return;
