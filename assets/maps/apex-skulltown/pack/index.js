@@ -1,2 +1,2 @@
-/* apex_skulltown: built by tools/pack-apex-js.mjs */
-APEX_PACK.layout("apex_skulltown", {"bytes":30069576,"chunk":15728640,"chunks":2,"parts":{"glb":[0,23432848],"collision":[23432848,2291114],"manifest":[25723968,16059],"lm_inner":[25740032,2706681],"lm_outer":[28446720,391434],"door":[28838160,552252],"nav":[29390416,677332],"navMeta":[30067752,1821]}});
+/* apex_skulltown: built by tools/pack-apex-js.mjs, textures KTX2 by tools/apex_ktx2.mjs */
+APEX_PACK.layout("apex_skulltown", {"bytes":32656680,"chunk":15728640,"chunks":3,"parts":{"glb":[0,25173220],"collision":[25173224,2291114],"manifest":[27464344,16059],"lm_inner":[27480408,2706681],"lm_outer":[30187096,1611624],"door":[31798720,178800],"nav":[31977520,677332],"navMeta":[32654856,1821]}});

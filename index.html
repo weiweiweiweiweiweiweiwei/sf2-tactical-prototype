@@ -16273,6 +16273,15 @@ function ktx2Loader() {
   return ktx2L;
 }
 __name(ktx2Loader, "ktx2Loader");
+var isKTX2 = /* @__PURE__ */ __name((buf) => {
+  const b = new Uint8Array(buf, 0, 4);
+  return b[0] === 171 && b[1] === 75 && b[2] === 84 && b[3] === 88;
+}, "isKTX2");
+function ktx2Texture(buf) {
+  const K = isKTX2(buf) && ktx2Loader();
+  return K ? new Promise((res, rej) => K.parse(buf, res, rej)) : Promise.resolve(null);
+}
+__name(ktx2Texture, "ktx2Texture");
 async function apexGLTF(buf) {
   const L = new GLTFLoader(), D = new DRACOLoader();
   D.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
@@ -16551,6 +16560,14 @@ function skullTris(buf) {
 }
 __name(skullTris, "skullTris");
 async function skullTexture(buf) {
+  const k = await ktx2Texture(buf);
+  if (k) {
+    k.flipY = false;
+    k.channel = 1;
+    k.anisotropy = 4;
+    k.needsUpdate = true;
+    return k;
+  }
   const bmp = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }), { imageOrientation: "none", colorSpaceConversion: "none" });
   const t = new THREE.Texture(bmp);
   t.flipY = false;
@@ -17358,7 +17375,7 @@ function sf2TriMap(def) {
     async preload() {
       if (this._s2) return;
       const key = this.id, dir = `assets/maps/sf2-${key.slice(4)}/`;
-      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + (/[?&]ktx2=([\w.]+)/.exec(location.search) || [0, "map"])[1] + ".js");
+      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + "map.js");
       const d = window.SF2_MAPS[key], bin = Uint8Array.from(atob(d.glb), (c) => c.charCodeAt(0)).buffer;
       d.glb = null;
       const gltf = await apexGLTF(bin);

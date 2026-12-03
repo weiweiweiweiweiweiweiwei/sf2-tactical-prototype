@@ -34,6 +34,9 @@ function ktx2Loader() {
   if (!ktx2L && ktx2R) ktx2L = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/').detectSupport(ktx2R);
   return ktx2L;
 }
+// v68b a lone KTX2 image (the Apex lightmaps, tools/apex_ktx2.mjs) → CompressedTexture; null if not KTX2 or no loader yet
+const isKTX2 = (buf) => { const b = new Uint8Array(buf, 0, 4); return b[0] === 0xab && b[1] === 0x4b && b[2] === 0x54 && b[3] === 0x58; };
+function ktx2Texture(buf) { const K = isKTX2(buf) && ktx2Loader(); return K ? new Promise((res, rej) => K.parse(buf, res, rej)) : Promise.resolve(null); }
 async function apexGLTF(buf) {
   const L = new GLTFLoader(), D = new DRACOLoader();
   D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D);
@@ -41,4 +44,4 @@ async function apexGLTF(buf) {
   try { return await L.parseAsync(buf, ''); } finally { D.dispose(); }
 }
 
-export { apexGLTF, apexPack, setKTX2Renderer };
+export { apexGLTF, apexPack, setKTX2Renderer, ktx2Texture };

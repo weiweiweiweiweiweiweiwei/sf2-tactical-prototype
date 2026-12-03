@@ -2217,3 +2217,13 @@
 - 繪製次數：舊地圖 90–230；天空之城 366；SF2 地圖 360–490；Apex 790–1217。
 - 貼圖記憶體（未壓縮）：舊地圖 31–100 MB；Apex 360–390 MB；SF2 地圖 538–641 MB。
 - 牆後物件比例：舊室內圖 40–74 %，但總面數只有 10–30 萬；Apex 2–8 %（開闊地形）。結論與待辦見 `docs/TODO.md` §8。
+
+### v68a（本機，2026-12-03）：電腦版（Electron）
+- 使用者 12-02 2A。`desktop/`：開 GitHub Pages 上的線上版，固定用獨立顯卡（`force_high_performance_gpu`），沒有網址列；F11 全螢幕、F5 重新整理；對戰中關視窗會問「確定要離開嗎？」（Electron 預設會默默擋住關閉）；連不上時顯示中文提示。
+- 打包：`cd desktop && npm run pack` → `desktop/dist/`（不進 git），zip 約 130 MB。實測：NVIDIA GTX 1650 Ti，對戰正常。
+
+### v68b（本機，2026-12-03）：地圖貼圖壓縮（KTX2）
+- 使用者 12-03 1A 2A。顯卡直接讀壓縮格式（BC7），貼圖記憶體約剩 1/4。
+- SF2 四張（`tools/sf2_ktx2.mjs`，全部 ETC1S）：沙漠營地 641→186 MB、高塔 538→145 MB；下載檔 38→41、27→30、22→22、11→11 MB。試過法線貼圖用 UASTC：檔案 82–94 MB，畫質差不多，不採用。
+- Apex 三張（`tools/apex_ktx2.mjs`，直接改 pack）：378/359/391 → 165/161/168 MB；下載檔各多 2–3 MB。4096² 光照圖超過壓縮工具上限，維持 JPEG（TODO §8）。
+- 遊戲端：`apexGLTF` 加 KTX2Loader（轉碼器從 three.js 同一個 CDN 載入），Apex 光照圖可讀 KTX2。畫質比對：平均每像素差 1–6／255，亮度相同。CHECK_OK（Apex 兩張 FAIL 是原本就缺的 zfix.js）。

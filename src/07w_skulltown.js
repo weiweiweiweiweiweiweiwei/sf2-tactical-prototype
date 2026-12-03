@@ -1,7 +1,7 @@
 import { CANNON, THREE, clamp } from './01_core.js';
 import { TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
-import { apexGLTF, apexPack } from './07u_apex.js';
+import { apexGLTF, apexPack, ktx2Texture } from './07u_apex.js';
 import { ApexDoors, apexBakedSpawns, apexNav } from './07v_apex_full.js';
 // v60 Skull Town (Apex Arenas / TDM, mp_rr_freedm_skulltown) rebuilt from the user's own install: the BSP world and 24k static
 // props at their original transforms (tools/blender/skulltown_build.py), lighting baked in Cycles into two lightmaps — the play
@@ -33,6 +33,8 @@ function skullTris(buf) {
   return { pos, idx, mats };
 }
 async function skullTexture(buf) {
+  const k = await ktx2Texture(buf); // (v68b KTX2 UASTC: about 1/4 of the GPU memory; its sRGB flag comes from the file)
+  if (k) { k.flipY = false; k.channel = 1; k.anisotropy = 4; k.needsUpdate = true; return k; }
   const bmp = await createImageBitmap(new Blob([buf], { type: 'image/jpeg' }), { imageOrientation: 'none', colorSpaceConversion: 'none' });
   const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.channel = 1; // glTF UVs: TEXCOORD_1
   t.anisotropy = 4; t.needsUpdate = true; return t;
@@ -248,7 +250,8 @@ MAPS.push(apexTriMap({
   thumb: { pos: [72.0, 15.9, 97.9], target: [-6.6, 35.9, 39.4], fov: 43.8 },
   objectives: { dom: [[-30, 0, 0], [0, 0, 0], [30, 0, 0]], relic: [0, 0, 0], domRadius: 5 }, // replaced by the baked ones on load
 }));
-// v66r Thunderdome (user 11-05: more Apex maps) — the Mixtape arena mp_rr_thunderdome, built like Skull Town (tools/blender/apex_maps.py
+
+// v66r Thunderdome (user 11-05: more Apex maps) — the Mixtape arena mp_rr_thunderdome, built like Skull Town (tools/blender/apex_maps.py
 // 'thunderdome'); bounds from the export's playBounds (the official spawns ± 25 m)
 MAPS.push(apexTriMap({
   id: 'apex_thunderdome', packDir: 'assets/maps/apex-thunderdome/', name: 'Apex 雷霆圓頂', en: 'THUNDERDOME',
