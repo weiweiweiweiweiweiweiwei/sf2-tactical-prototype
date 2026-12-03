@@ -136,6 +136,7 @@ class TriSoup {
   }
   // highest floor at or below y + up (and above y − down) under the footprint: five points at 0.7 r, or (full) nine at r; null if none
   groundAt(x, y, z, r, down, up = 0.02, full = false) {
+    if (!r) return this.floorAt(x, y, z, down, up); // (v68g one point: the five / nine would all be the same one)
     let best = -Infinity, bt = -1; const q = full ? r : r * 0.7, pts = [[x, z], [x - q, z - q], [x + q, z - q], [x - q, z + q], [x + q, z + q]], v = this.v, bb = this.bb, top = y + up, bot = y - down;
     if (full) pts.push([x - q, z], [x + q, z], [x, z - q], [x, z + q]);
     this.each(x - q, z - q, x + q, z + q, (t) => {
@@ -147,6 +148,19 @@ class TriSoup {
         const hy = triHeight(v, i, px, pz);
         if (hy !== null && hy <= top && hy >= bot && hy > best) { best = hy; bt = t; }
       }
+      return false;
+    });
+    this.lastTri = bt;
+    return best === -Infinity ? null : best;
+  }
+  // v68g groundAt for a single point (r = 0: casings, corpses, dropped guns — thousands of calls a step while shooting), no allocation
+  floorAt(x, y, z, down, up = 0.02) {
+    let best = -Infinity, bt = -1; const v = this.v, bb = this.bb, top = y + up, bot = y - down, cls = this.cls;
+    this.each(x, z, x, z, (t) => {
+      if (cls[t] !== 0) return false;
+      const o = t * 6; if (bb[o + 1] > top || bb[o + 4] < bot || x < bb[o] || x > bb[o + 3] || z < bb[o + 2] || z > bb[o + 5]) return false;
+      const hy = triHeight(v, t * 9, x, z);
+      if (hy !== null && hy <= top && hy >= bot && hy > best) { best = hy; bt = t; }
       return false;
     });
     this.lastTri = bt;

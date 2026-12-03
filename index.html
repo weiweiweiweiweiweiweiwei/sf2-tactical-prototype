@@ -8713,6 +8713,7 @@ var TriSoup = class {
   }
   // highest floor at or below y + up (and above y − down) under the footprint: five points at 0.7 r, or (full) nine at r; null if none
   groundAt(x, y, z, r, down, up = 0.02, full = false) {
+    if (!r) return this.floorAt(x, y, z, down, up);
     let best = -Infinity, bt = -1;
     const q = full ? r : r * 0.7, pts = [[x, z], [x - q, z - q], [x + q, z - q], [x - q, z + q], [x + q, z + q]], v = this.v, bb = this.bb, top = y + up, bot = y - down;
     if (full) pts.push([x - q, z], [x + q, z], [x, z - q], [x, z + q]);
@@ -8728,6 +8729,24 @@ var TriSoup = class {
           best = hy;
           bt = t;
         }
+      }
+      return false;
+    });
+    this.lastTri = bt;
+    return best === -Infinity ? null : best;
+  }
+  // v68g groundAt for a single point (r = 0: casings, corpses, dropped guns — thousands of calls a step while shooting), no allocation
+  floorAt(x, y, z, down, up = 0.02) {
+    let best = -Infinity, bt = -1;
+    const v = this.v, bb = this.bb, top = y + up, bot = y - down, cls = this.cls;
+    this.each(x, z, x, z, (t) => {
+      if (cls[t] !== 0) return false;
+      const o = t * 6;
+      if (bb[o + 1] > top || bb[o + 4] < bot || x < bb[o] || x > bb[o + 3] || z < bb[o + 2] || z > bb[o + 5]) return false;
+      const hy = triHeight(v, t * 9, x, z);
+      if (hy !== null && hy <= top && hy >= bot && hy > best) {
+        best = hy;
+        bt = t;
       }
       return false;
     });
@@ -9743,7 +9762,7 @@ var PhysicsWorld = class {
     this.casings = [];
     this.casingGeo = new THREE.CylinderGeometry(65e-4, 65e-4, 0.03, 8);
     this.casingGeoBig = new THREE.CylinderGeometry(9e-3, 9e-3, 0.06, 8);
-    this.brass = new THREE.MeshPhysicalMaterial({ color: 13673802, metalness: 1, roughness: 0.28, clearcoat: 0.3 });
+    this.brass = new THREE.MeshStandardMaterial({ color: 13673802, metalness: 1, roughness: 0.25 });
   }
   addStaticBox(min, max) {
     const he = new CANNON.Vec3((max.x - min.x) / 2, (max.y - min.y) / 2, (max.z - min.z) / 2);
@@ -9796,9 +9815,25 @@ var PhysicsWorld = class {
         d.hull = sh.halfExtents ? [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => new CANNON.Vec3(x * sh.halfExtents.x, y * sh.halfExtents.y, z * sh.halfExtents.z)))) : sh.vertices ? sh.vertices.map((v) => v.clone()) : [new CANNON.Vec3(0, -(sh.radius || 0.05), 0)];
       }
       let maxPen = 0, contacts = 0;
-      for (const lp of d.hull) {
-        b.quaternion.vmult(lp, r);
-        const pen = T.heightAt(b.position.x + r.x, b.position.z + r.z, yr) - (b.position.y + r.y);
+      const H = d.hull, hs = d._hs || (d._hs = new Float64Array(H.length)), ns = d._ns || (d._ns = H.map(() => new THREE.Vector3())), nk = d._nk || (d._nk = new Uint8Array(H.length));
+      if (d.tiny === void 0) d.tiny = H.every((p) => p.length() < 0.12);
+      let h0 = 0;
+      const cx = b.position.x, cz = b.position.z;
+      if (d.tiny) {
+        h0 = T.heightAt(cx, cz, yr);
+        T.normalAt(cx, cz, n3, yr);
+      }
+      for (let k = 0; k < H.length; k++) {
+        b.quaternion.vmult(H[k], r);
+        if (d.tiny) {
+          hs[k] = h0 <= -1e8 ? h0 : h0 - (n3.x * r.x + n3.z * r.z) / Math.max(n3.y, 0.2);
+          ns[k].copy(n3);
+          nk[k] = 1;
+        } else {
+          hs[k] = T.heightAt(cx + r.x, cz + r.z, yr);
+          nk[k] = 0;
+        }
+        const pen = hs[k] - (b.position.y + r.y);
         if (pen > maxPen) maxPen = pen;
       }
       if (maxPen > 0) {
@@ -9806,13 +9841,16 @@ var PhysicsWorld = class {
         if (b.previousPosition) b.previousPosition.y += maxPen;
         b.aabbNeedsUpdate = true;
       }
-      for (let it = 0; it < 2; it++) for (const lp of d.hull) {
-        b.quaternion.vmult(lp, r);
+      for (let it = 0; it < 2; it++) for (let k = 0; k < H.length; k++) {
+        b.quaternion.vmult(H[k], r);
         wp.copy(b.position).vadd(r, wp);
-        if (T.heightAt(wp.x, wp.z, yr) - wp.y < -0.01) continue;
+        if (hs[k] - wp.y < -0.01) continue;
         if (it === 0) contacts++;
-        T.normalAt(wp.x, wp.z, n3, yr);
-        const n = tmp.set(n3.x, n3.y, n3.z);
+        if (!nk[k]) {
+          T.normalAt(wp.x, wp.z, ns[k], yr);
+          nk[k] = 1;
+        }
+        const n = tmp.set(ns[k].x, ns[k].y, ns[k].z);
         b.angularVelocity.cross(r, vc);
         vc.vadd(b.velocity, vc);
         const vn = vc.dot(n);
@@ -27813,7 +27851,7 @@ var Match = class _Match {
     mesh.castShadow = true;
     return mesh;
   }
-  // v67l one of everything a fight ADDS to the scene (it is not there when the level's shaders are compiled at load): a thrown
+  // v67l one of everything a fight ADDS to the scene (it is not there when the level's shaders are compiled at load): a casing, a thrown
   // grenade, a helmet shot off, a body, a dropped gun (its real model, the low-poly stand-in, its glow), a name tag / scope glint
   // as a friend's ghost brings them, a smoke grenade's puffs. The first of each used to compile its shader in the middle of the
   // match — 0.2–1.8 s frozen (tools/out/_hosthitch.mjs), and a host's freeze is everyone's. Never added to the scene: it only
@@ -27851,6 +27889,7 @@ var Match = class _Match {
         return m;
       });
     }
+    add(new THREE.Mesh(this.physics.casingGeo, this.physics.brass));
     const spr = /* @__PURE__ */ __name((o) => add(new THREE.Sprite(new THREE.SpriteMaterial(o))), "spr");
     spr({ map: tex.dot(), color: new THREE.Color(0.45, 1, 0.8), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
     spr({ map: tex.dot(), depthTest: false, transparent: true, sizeAttenuation: false });
@@ -27876,7 +27915,27 @@ var Match = class _Match {
     ensureGunModels([def]).catch(() => {
     }).then(() => {
       this._gunBusy = false;
+      this._warmGunTextures(def);
     });
+  }
+  // v68g …and its textures (and shaders) go to the GPU right away, still in the calm moment: three uploads a texture at its first draw, which was
+  // the first time that gun dropped — mid-fight, 70–300 ms frozen at a kill (tools/out/_newprogs.mjs)
+  _warmGunTextures(def) {
+    if (!gunModelReady(def) || !this.app.renderer.initTexture) return;
+    try {
+      const m = this.app.models.dropModel(def), seen = /* @__PURE__ */ new Set();
+      m.traverse((o) => {
+        for (const mt of o.material ? [].concat(o.material) : []) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap", "alphaMap"]) {
+          const t = mt[k];
+          if (t && !seen.has(t)) {
+            seen.add(t);
+            this.app.renderer.initTexture(t);
+          }
+        }
+      });
+      this.app.post.compileAsync(m, this.camera, this.scene);
+    } catch (e) {
+    }
   }
   /* ------------------------------ v13 KILLCAM ------------------------------ */
   // 20 Hz ring buffer (last 5.5 s) of every soldier's pose + every visible shot.
@@ -28632,6 +28691,7 @@ var Match = class _Match {
       if (!client && this._phaseStep(h)) return;
       this.runTimers();
       const cmd = this.app.cmds.build(p, this.weapons, !this.app.chatOpen);
+      const q0 = performance.now();
       p.fixedUpdate(h, cmd);
       this.weapons.tick(h, cmd);
       if (cmd.btn & BTN.INTERACT && p.alive && this.canMove()) this.onInteract();
@@ -28639,13 +28699,19 @@ var Match = class _Match {
         if (client) this.net.afterLocalStep(cmd);
         else this.net.step(h);
       }
+      const q1 = performance.now();
       for (const b of this.bots) b.fixedUpdate(h);
-      const ms = [];
+      const q2 = performance.now(), ms = [];
       for (const c of this.combatants) if (c.alive) ms.push(c.motor);
       for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) CharacterMotor.separate(ms[i], ms[j]);
       for (const mc of this.builder.mechs) mc.tick(h);
+      const q3 = performance.now();
       this.physics.fixedStep(h);
       this.stepGrenades(h);
+      const q4 = performance.now();
+      PR.add("s.me", q1 - q0);
+      PR.add("s.bots", q2 - q1);
+      PR.add("s.phys", q4 - q3);
       if (!client && this.apex) this._regen(h);
       if (!client && this.def.killY !== void 0) for (const c of this.combatants) {
         const p2 = c.motor.pos, B = this.def.bounds, outside = this.def.killOutside && (p2.x < B.minX - 2 || p2.x > B.maxX + 2 || p2.z < B.minZ - 2 || p2.z > B.maxZ + 2);
@@ -28660,6 +28726,7 @@ var Match = class _Match {
       steps++;
     }
     if (steps >= 8) this.acc = 0;
+    PR.add("steps", steps);
     if (client) {
       if (this.phase === "freeze") hud.freeze(true, Math.max(1, Math.ceil(this.freezeT)), "準備開戰", input.locked);
     } else if (this.phase === "freeze") hud.freeze(true, Math.ceil(this.freezeT), rb ? `ROUND ${this.round}` : "準備開戰", input.locked);

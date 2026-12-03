@@ -468,7 +468,7 @@ class Match {
     const mat = (this._helmetMats = this._helmetMats || {})[team] || (this._helmetMats[team] = new THREE.MeshStandardMaterial({ color: TEAM_PALETTE[team].helmet, roughness: 0.75, side: THREE.DoubleSide }));
     const mesh = new THREE.Mesh(this._helmetGeo, mat); mesh.castShadow = true; return mesh;
   }
-  // v67l one of everything a fight ADDS to the scene (it is not there when the level's shaders are compiled at load): a thrown
+  // v67l one of everything a fight ADDS to the scene (it is not there when the level's shaders are compiled at load): a casing, a thrown
   // grenade, a helmet shot off, a body, a dropped gun (its real model, the low-poly stand-in, its glow), a name tag / scope glint
   // as a friend's ghost brings them, a smoke grenade's puffs. The first of each used to compile its shader in the middle of the
   // match — 0.2–1.8 s frozen (tools/out/_hosthitch.mjs), and a host's freeze is everyone's. Never added to the scene: it only
@@ -482,6 +482,7 @@ class Match {
     for (const w of this.weapons.weapons) { const def = w.def; if (!Match.isGun(def)) continue;
       tryAdd(() => (gunModelReady(def) ? app.models.dropModel(def) : null));
       tryAdd(() => { const m = new THREE.Mesh(app.models.tp(def.model), app.soldiers.gunMat); m.castShadow = true; return m; }); }
+    add(new THREE.Mesh(this.physics.casingGeo, this.physics.brass)); // v68g a spent casing (the first shot's first one froze the game for 370 ms)
     const spr = (o) => add(new THREE.Sprite(new THREE.SpriteMaterial(o)));
     spr({ map: tex.dot(), color: new THREE.Color(0.45, 1, 0.8), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }); // a drop's glow
     spr({ map: tex.dot(), depthTest: false, transparent: true, sizeAttenuation: false }); // a name tag
@@ -500,7 +501,16 @@ class Match {
     const hosting = !!(this.net && this.net.role === 'host' && this.net.peers.size);
     if (this.phase === 'live' && (hosting || this.player.alive)) return;
     const def = Q.shift(); this._gunBusy = true;
-    ensureGunModels([def]).catch(() => {}).then(() => { this._gunBusy = false; });
+    ensureGunModels([def]).catch(() => {}).then(() => { this._gunBusy = false; this._warmGunTextures(def); });
+  }
+  // v68g …and its textures (and shaders) go to the GPU right away, still in the calm moment: three uploads a texture at its first draw, which was
+  // the first time that gun dropped — mid-fight, 70–300 ms frozen at a kill (tools/out/_newprogs.mjs)
+  _warmGunTextures(def) {
+    if (!gunModelReady(def) || !this.app.renderer.initTexture) return;
+    try { const m = this.app.models.dropModel(def), seen = new Set();
+      m.traverse((o) => { for (const mt of o.material ? [].concat(o.material) : []) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap']) { const t = mt[k]; if (t && !seen.has(t)) { seen.add(t); this.app.renderer.initTexture(t); } } });
+      this.app.post.compileAsync(m, this.camera, this.scene); // (its shaders too: a scope's glass is a material of its own — 300 ms at its first drop)
+    } catch (e) { /* no model: nothing to upload */ }
   }
 
   /* ------------------------------ v13 KILLCAM ------------------------------ */
@@ -994,15 +1004,17 @@ class Match {
       this.runTimers();
       // v25: one UserCmd per fixed step drives the local player's movement AND weapons (the host steps remote humans the same way)
       const cmd = this.app.cmds.build(p, this.weapons, !this.app.chatOpen); // v31: typing a chat line → the soldier stands still
+      const q0 = performance.now(); // (v68g the sim's parts, for tools/_combat.mjs: player + gun / bots / physics)
       p.fixedUpdate(h, cmd);
       this.weapons.tick(h, cmd);
       if ((cmd.btn & BTN.INTERACT) && p.alive && this.canMove()) this.onInteract();
       if (this.net) { if (client) this.net.afterLocalStep(cmd); else this.net.step(h); }
-      for (const b of this.bots) b.fixedUpdate(h);
-      const ms = []; for (const c of this.combatants) if (c.alive) ms.push(c.motor);
+      const q1 = performance.now(); for (const b of this.bots) b.fixedUpdate(h);
+      const q2 = performance.now(), ms = []; for (const c of this.combatants) if (c.alive) ms.push(c.motor);
       for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) CharacterMotor.separate(ms[i], ms[j]);
       for (const mc of this.builder.mechs) mc.tick(h); // v46 trams / drawbridge carry whoever stands on them
-      this.physics.fixedStep(h); this.stepGrenades(h); // v62r debris, bodies and grenades on the same clock
+      const q3 = performance.now(); this.physics.fixedStep(h); this.stepGrenades(h); // v62r debris, bodies and grenades on the same clock
+      const q4 = performance.now(); PR.add('s.me', q1 - q0); PR.add('s.bots', q2 - q1); PR.add('s.phys', q4 - q3);
       if (!client && this.apex) this._regen(h);
       if (!client && this.def.killY !== undefined) for (const c of this.combatants) {
         const p=c.motor.pos,B=this.def.bounds,outside=this.def.killOutside&&(p.x<B.minX-2||p.x>B.maxX+2||p.z<B.minZ-2||p.z>B.maxZ+2);
@@ -1013,6 +1025,7 @@ class Match {
       this.acc -= h; steps++;
     }
     if (steps >= 8) this.acc = 0;
+    PR.add('steps', steps);
     if (client) { if (this.phase === 'freeze') hud.freeze(true, Math.max(1, Math.ceil(this.freezeT)), '準備開戰', input.locked); } // phase, clock and score come from the host
     else if (this.phase === 'freeze') hud.freeze(true, Math.ceil(this.freezeT), rb ? `ROUND ${this.round}` : '準備開戰', input.locked);
     const t1 = performance.now();

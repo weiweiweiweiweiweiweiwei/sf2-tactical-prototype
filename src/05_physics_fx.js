@@ -59,7 +59,7 @@ class PhysicsWorld {
     this.dynamics = []; this.casings = [];
     this.casingGeo = new THREE.CylinderGeometry(0.0065, 0.0065, 0.03, 8);
     this.casingGeoBig = new THREE.CylinderGeometry(0.009, 0.009, 0.06, 8);
-    this.brass = new THREE.MeshPhysicalMaterial({ color: 0xd0a54a, metalness: 1, roughness: 0.28, clearcoat: 0.3 });
+    this.brass = new THREE.MeshStandardMaterial({ color: 0xd0a54a, metalness: 1, roughness: 0.25 }); // (v68g was Physical + clearcoat: a shader of its own, compiled at the first shot — 370 ms frozen; Match._warmGroup draws one at load)
   }
 
   addStaticBox(min, max) {
@@ -106,13 +106,24 @@ class PhysicsWorld {
       const yr = b.position.y + 0.6;
       if (!d.hull) { const sh = b.shapes[0]; d.hull = sh.halfExtents ? [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => new CANNON.Vec3(x * sh.halfExtents.x, y * sh.halfExtents.y, z * sh.halfExtents.z)))) : sh.vertices ? sh.vertices.map((v) => v.clone()) : [new CANNON.Vec3(0, -(sh.radius || 0.05), 0)]; }
       let maxPen = 0, contacts = 0;
-      for (const lp of d.hull) { b.quaternion.vmult(lp, r); const pen = T.heightAt(b.position.x + r.x, b.position.z + r.z, yr) - (b.position.y + r.y); if (pen > maxPen) maxPen = pen; }
+      // v68g each hull point's floor is looked up once per step (it was 3–5 times: the push-out, both impulse passes, the normal —
+      // the points' x / z do not change in between), and a body under 12 cm (a casing) samples the floor once at its centre and
+      // reads its corners off that plane. A full magazine left 40 casings × ~40 floor lookups a step: SF2 Desert Camp fell to 26 FPS.
+      const H = d.hull, hs = d._hs || (d._hs = new Float64Array(H.length)), ns = d._ns || (d._ns = H.map(() => new THREE.Vector3())), nk = d._nk || (d._nk = new Uint8Array(H.length));
+      if (d.tiny === undefined) d.tiny = H.every((p) => p.length() < 0.12);
+      let h0 = 0; const cx = b.position.x, cz = b.position.z; if (d.tiny) { h0 = T.heightAt(cx, cz, yr); T.normalAt(cx, cz, n3, yr); }
+      for (let k = 0; k < H.length; k++) {
+        b.quaternion.vmult(H[k], r);
+        if (d.tiny) { hs[k] = h0 <= -1e8 ? h0 : h0 - (n3.x * r.x + n3.z * r.z) / Math.max(n3.y, 0.2); ns[k].copy(n3); nk[k] = 1; }
+        else { hs[k] = T.heightAt(cx + r.x, cz + r.z, yr); nk[k] = 0; }
+        const pen = hs[k] - (b.position.y + r.y); if (pen > maxPen) maxPen = pen;
+      }
       if (maxPen > 0) { b.position.y += maxPen; if (b.previousPosition) b.previousPosition.y += maxPen; b.aabbNeedsUpdate = true; }
-      for (let it = 0; it < 2; it++) for (const lp of d.hull) { // sequential impulses (2 passes), points within 1 cm of the surface count as touching
-        b.quaternion.vmult(lp, r); wp.copy(b.position).vadd(r, wp);
-        if (T.heightAt(wp.x, wp.z, yr) - wp.y < -0.01) continue;
+      for (let it = 0; it < 2; it++) for (let k = 0; k < H.length; k++) { // sequential impulses (2 passes), points within 1 cm of the surface count as touching
+        b.quaternion.vmult(H[k], r); wp.copy(b.position).vadd(r, wp);
+        if (hs[k] - wp.y < -0.01) continue;
         if (it === 0) contacts++;
-        T.normalAt(wp.x, wp.z, n3, yr); const n = tmp.set(n3.x, n3.y, n3.z);
+        if (!nk[k]) { T.normalAt(wp.x, wp.z, ns[k], yr); nk[k] = 1; } const n = tmp.set(ns[k].x, ns[k].y, ns[k].z);
         b.angularVelocity.cross(r, vc); vc.vadd(b.velocity, vc);
         const vn = vc.dot(n); if (vn >= 0) continue;
         r.cross(n, rn); b.invInertiaWorld.vmult(rn, rn); rn.cross(r, rn);
