@@ -9,6 +9,7 @@
 - ✅ 長時間靜音（v68i）：時鐘停住／裝置錯誤就重建音訊系統，事件記在 localStorage `sf2.audioLog`
 - ✅ 牆後的槍聲變悶（v68i）
 - ⬜ 等使用者實際玩過的意見：遠處槍聲變少變小、換彈聲變小（照 SF2 比例）、自己連射的聲音；下次又沒聲音時查 `sf2.audioLog`
+- ⬜ 順便發現（12-03）：開遊戲 0.4 秒時畫武器圖示（`App.makeIcons`），49 把 SF2 原版槍模還沒載入（`WeaponModels.build` 找不到程式槍模，`this[key] is not a function`），迴圈在第一把就中斷，之後的圖示都沒畫；主控台每次開都有一筆 `weapon icons TypeError`
 
 ## 0. 使用者 10-27 回饋（優先）
 - ✅ 刪除「Apex 訓練場・測試區」地圖
