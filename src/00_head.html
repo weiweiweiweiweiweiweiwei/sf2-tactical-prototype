@@ -314,6 +314,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 #lbInvMsg{font-size:13px;color:var(--accent);min-height:17px;margin-top:8px}
 #roomToast{position:fixed;left:50%;top:86px;transform:translateX(-50%);z-index:30;padding:10px 24px;background:rgba(6,10,8,.94);border:1px solid rgba(125,255,166,.5);border-radius:4px;font-size:17px;font-weight:700;letter-spacing:1px;color:var(--accent);opacity:0;pointer-events:none;white-space:nowrap;zoom:var(--ui,1)}
 #roomToast.show{animation:toast 3.4s ease-out forwards}
+#roomToast.long{white-space:normal;max-width:min(760px,92vw);text-align:center;line-height:1.5;font-size:15px}#roomToast.long.show{animation-duration:10s} /* v68d a longer notice (the integrated-GPU tip) */
 /* guests: the host sets map / mode / bots — a guest picks his team and loadout */
 #lobby.guest .hostonly{pointer-events:none;opacity:.55}
 #lobby.guest .stepper,#lobby.guest #lbCancel{display:none}

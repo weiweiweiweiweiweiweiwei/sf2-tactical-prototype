@@ -14,7 +14,7 @@ import { HUD } from './14_hud.js';
 import { LOOK_DEFAULT, PostFX, resolveLook } from './15_postfx.js';
 import { Match } from './16_match.js';
 import { LoopbackTransport, NetClient, NetCodec, NetHost } from './18_net.js';
-import { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode } from './18b_online.js';
+import { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, NET_STATE } from './18b_online.js';
 import { ROOM_ST, RoomGuest, RoomHost, RoomLink, roomCfgOut, roomCfgSafe } from './18c_room.js';
 import { Friends, fmtFriend } from './18d_friends.js';
 /* =====================================================================
@@ -54,7 +54,7 @@ class App {
     this.last = performance.now(); this._mouse = { x: 0, y: 0 };
     this.fpsAcc = 0; this.fpsFrames = 0; this.fpsText = '';
     this.$ = (id) => document.getElementById(id);
-    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize();
+    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize(); this.igpuTip(); // (v68d the first hub is not entered through showHub)
     this.$('optGpu').textContent = this.gpuName + (this.gpuIntegrated ? '（內顯）' : '');
     addEventListener('resize', () => this.onResize());
     addEventListener('beforeunload', (e) => { if (this.match && (this.state === 'playing' || this.state === 'paused')) { e.preventDefault(); e.returnValue = ''; } });
@@ -125,8 +125,16 @@ class App {
     $('hubJoinGo').onclick = () => this.joinRoom(code.value); $('hubJoinGo').disabled = true;
     $('hubWh').onclick = () => this.openWarehouse(); $('hubSettings').onclick = () => this.openSettings(); $('hubFull').onclick = () => this.toggleFullscreen();
     this.dir.onChange = (rooms) => this.renderRooms(rooms);
-    this.dir.open().then(() => { $('hubNet').textContent = '已連線'; $('hubNet').className = 'ok'; this.renderRooms(this.dir.rooms); })
-      .catch(() => { $('hubNet').textContent = '離線'; $('hubNet').className = 'off'; this.dirOffline = true; this.renderRooms([]); });
+    // v68d the label follows the connection (user 12-03 2C): the socket reconnects by itself — after a drop the label says so,
+    // and a lobby that started offline fills in once the server answers (it used to stay 「離線」 until a reload)
+    const net = (t, c) => { $('hubNet').textContent = t; $('hubNet').className = c; };
+    const openDir = () => this.dir.open().then(() => { this.dirOffline = false; this._netEver = true; net('已連線', 'ok'); this.renderRooms(this.dir.rooms); })
+      .catch(() => { net('離線（自動重試中）', 'off'); this.dirOffline = true; this.renderRooms([]); });
+    NET_STATE.ls.push((st) => {
+      if (st === 'closed' && !this.dirOffline) net(this._netEver ? '重新連線中…' : '連線中…', this._netEver ? 'off' : '');
+      else if (st === 'open') { if (this.dirOffline) openDir(); else net('已連線', 'ok'); }
+    });
+    openDir();
   }
   renderRooms(rooms) {
     const el = this.$('hubRooms'); this.$('hubRoomsN').textContent = rooms.length ? `${rooms.length} 間開放中` : '';
@@ -142,11 +150,19 @@ class App {
     for (const id of ['lobby', 'loader', 'warehouse']) $(id).classList.remove('on');
     $('lbCount').classList.remove('on'); $('hub').classList.add('on'); this.state = 'hub'; this.countGuest = false;
     $('hubMsg').textContent = msg; if (msg) { $('hubJoinCard').classList.add('open'); this.roomToast(msg); }
-    this.renderRooms(this.dir.rooms);
+    this.renderRooms(this.dir.rooms); this.igpuTip();
   }
-  roomToast(msg) {
+  roomToast(msg, long = false) {
     if (this.match && (this.state === 'playing' || this.state === 'paused')) { this.hud.toast(msg); return; }
-    const t = this.$('roomToast'); t.textContent = msg; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+    const t = this.$('roomToast'); t.textContent = msg; t.classList.toggle('long', long); t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  }
+  // v68d the browser picked the integrated GPU (a hybrid laptop's discrete one is several times faster: 18.6 → 2.8 ms a frame
+  // measured on the same map). Told in the hub, at most three times per computer, never inside the desktop app (it asks for
+  // the discrete GPU itself), and not if this computer's best GPU may well be the integrated one — we cannot see the others.
+  igpuTip() {
+    if (this._igpuTip || !this.gpuIntegrated || /Electron/.test(navigator.userAgent)) return; this._igpuTip = true;
+    const n = Settings.data.igpuTip || 0; if (n >= 3) return; Settings.data.igpuTip = n + 1; Settings.save();
+    setTimeout(() => { if (this.state === 'hub') this.roomToast(`遊戲正在用內建顯示晶片（${this.gpuShort}）。如果你的電腦有獨立顯卡，改用電腦版，或到 Windows「設定 → 系統 → 顯示器 → 圖形」把瀏覽器設成「高效能」，畫面會順很多。`, true); }, 1200);
   }
   copyText(text, done) {
     const fallback = () => { const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* blocked */ } ta.remove(); return ok; };

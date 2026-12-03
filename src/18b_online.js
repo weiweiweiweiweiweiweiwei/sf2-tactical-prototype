@@ -27,16 +27,19 @@ const ONLINE = {
 
 // One WebSocket to the backend, shared by every channel; reconnects by itself and re-joins / re-tracks what was open.
 // The channel object keeps the shape the room / friends code was written against (on / subscribe / track / send …).
+// v68d the socket's state for the lobby label (user 12-03 2C): 'open' / 'closed' (it keeps retrying by itself)
+const netState = (st) => { NET_STATE.now = st; for (const f of NET_STATE.ls) f(st); };
+const NET_STATE = { now: '', ls: [] };
 class BackendSocket {
   constructor(url) { this.url = url.replace(/^http/, 'ws') + '/ws'; this.ws = null; this.chans = new Map(); this.q = []; this.ref = 0; this.waits = new Map(); this.retry = 500; this._open(); }
   _open() {
     const ws = this.ws = new WebSocket(this.url);
-    ws.onopen = () => { this.retry = 500; for (const c of this.chans.values()) c._rejoin(); for (const m of this.q.splice(0)) ws.send(m); };
+    ws.onopen = () => { this.retry = 500; netState('open'); for (const c of this.chans.values()) c._rejoin(); for (const m of this.q.splice(0)) ws.send(m); };
     ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (x) { return; } this._on(m); };
     ws.onclose = () => {
       if (this.ws !== ws) return; this.ws = null; this.q.length = 0; // queued joins are re-sent by _rejoin, the rest is stale
       for (const c of this.chans.values()) c.joined = false;
-      setTimeout(() => this._open(), this.retry); this.retry = Math.min(this.retry * 2, 8000);
+      netState('closed'); setTimeout(() => this._open(), this.retry); this.retry = Math.min(this.retry * 2, 8000);
     };
     ws.onerror = () => {};
   }
@@ -293,4 +296,4 @@ class BackgroundTicker {
   set(active) { this.active = active; this.sync(active); }
 }
 
-export { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, subscribed, backend, backendPost };
+export { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, subscribed, backend, backendPost, NET_STATE };

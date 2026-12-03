@@ -314,6 +314,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 #lbInvMsg{font-size:13px;color:var(--accent);min-height:17px;margin-top:8px}
 #roomToast{position:fixed;left:50%;top:86px;transform:translateX(-50%);z-index:30;padding:10px 24px;background:rgba(6,10,8,.94);border:1px solid rgba(125,255,166,.5);border-radius:4px;font-size:17px;font-weight:700;letter-spacing:1px;color:var(--accent);opacity:0;pointer-events:none;white-space:nowrap;zoom:var(--ui,1)}
 #roomToast.show{animation:toast 3.4s ease-out forwards}
+#roomToast.long{white-space:normal;max-width:min(760px,92vw);text-align:center;line-height:1.5;font-size:15px}#roomToast.long.show{animation-duration:10s} /* v68d a longer notice (the integrated-GPU tip) */
 /* guests: the host sets map / mode / bots — a guest picks his team and loadout */
 #lobby.guest .hostonly{pointer-events:none;opacity:.55}
 #lobby.guest .stepper,#lobby.guest #lbCancel{display:none}
@@ -29629,6 +29630,11 @@ var ONLINE = {
   ice: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }, { urls: "stun:stun.cloudflare.com:3478" }],
   maxPlayers: 8
 };
+var netState = /* @__PURE__ */ __name((st) => {
+  NET_STATE.now = st;
+  for (const f of NET_STATE.ls) f(st);
+}, "netState");
+var NET_STATE = { now: "", ls: [] };
 var BackendSocket = class {
   static {
     __name(this, "BackendSocket");
@@ -29647,6 +29653,7 @@ var BackendSocket = class {
     const ws = this.ws = new WebSocket(this.url);
     ws.onopen = () => {
       this.retry = 500;
+      netState("open");
       for (const c of this.chans.values()) c._rejoin();
       for (const m of this.q.splice(0)) ws.send(m);
     };
@@ -29664,6 +29671,7 @@ var BackendSocket = class {
       this.ws = null;
       this.q.length = 0;
       for (const c of this.chans.values()) c.joined = false;
+      netState("closed");
       setTimeout(() => this._open(), this.retry);
       this.retry = Math.min(this.retry * 2, 8e3);
     };
@@ -30868,6 +30876,7 @@ var App = class {
     this.bindInput();
     this.bindMenus();
     this.onResize();
+    this.igpuTip();
     this.$("optGpu").textContent = this.gpuName + (this.gpuIntegrated ? "（內顯）" : "");
     addEventListener("resize", () => this.onResize());
     addEventListener("beforeunload", (e) => {
@@ -30998,16 +31007,28 @@ var App = class {
     $("hubSettings").onclick = () => this.openSettings();
     $("hubFull").onclick = () => this.toggleFullscreen();
     this.dir.onChange = (rooms) => this.renderRooms(rooms);
-    this.dir.open().then(() => {
-      $("hubNet").textContent = "已連線";
-      $("hubNet").className = "ok";
+    const net = /* @__PURE__ */ __name((t, c) => {
+      $("hubNet").textContent = t;
+      $("hubNet").className = c;
+    }, "net");
+    const openDir = /* @__PURE__ */ __name(() => this.dir.open().then(() => {
+      this.dirOffline = false;
+      this._netEver = true;
+      net("已連線", "ok");
       this.renderRooms(this.dir.rooms);
     }).catch(() => {
-      $("hubNet").textContent = "離線";
-      $("hubNet").className = "off";
+      net("離線（自動重試中）", "off");
       this.dirOffline = true;
       this.renderRooms([]);
+    }), "openDir");
+    NET_STATE.ls.push((st) => {
+      if (st === "closed" && !this.dirOffline) net(this._netEver ? "重新連線中…" : "連線中…", this._netEver ? "off" : "");
+      else if (st === "open") {
+        if (this.dirOffline) openDir();
+        else net("已連線", "ok");
+      }
     });
+    openDir();
   }
   renderRooms(rooms) {
     const el = this.$("hubRooms");
@@ -31039,17 +31060,33 @@ var App = class {
       this.roomToast(msg);
     }
     this.renderRooms(this.dir.rooms);
+    this.igpuTip();
   }
-  roomToast(msg) {
+  roomToast(msg, long = false) {
     if (this.match && (this.state === "playing" || this.state === "paused")) {
       this.hud.toast(msg);
       return;
     }
     const t = this.$("roomToast");
     t.textContent = msg;
+    t.classList.toggle("long", long);
     t.classList.remove("show");
     void t.offsetWidth;
     t.classList.add("show");
+  }
+  // v68d the browser picked the integrated GPU (a hybrid laptop's discrete one is several times faster: 18.6 → 2.8 ms a frame
+  // measured on the same map). Told in the hub, at most three times per computer, never inside the desktop app (it asks for
+  // the discrete GPU itself), and not if this computer's best GPU may well be the integrated one — we cannot see the others.
+  igpuTip() {
+    if (this._igpuTip || !this.gpuIntegrated || /Electron/.test(navigator.userAgent)) return;
+    this._igpuTip = true;
+    const n = Settings.data.igpuTip || 0;
+    if (n >= 3) return;
+    Settings.data.igpuTip = n + 1;
+    Settings.save();
+    setTimeout(() => {
+      if (this.state === "hub") this.roomToast(`遊戲正在用內建顯示晶片（${this.gpuShort}）。如果你的電腦有獨立顯卡，改用電腦版，或到 Windows「設定 → 系統 → 顯示器 → 圖形」把瀏覽器設成「高效能」，畫面會順很多。`, true);
+    }, 1200);
   }
   copyText(text, done) {
     const fallback = /* @__PURE__ */ __name(() => {
