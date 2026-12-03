@@ -1,4 +1,4 @@
-import { DRACOLoader, GLTFLoader } from './01_core.js';
+import { DRACOLoader, GLTFLoader, KTX2Loader } from './01_core.js';
 // Both Apex maps ship as script chunks (tools/pack-apex-js.mjs): a double-clicked index.html (file://) blocks fetch, not
 // <script>. pack/index.js gives the bundle layout, each chunk decodes straight into one buffer, the parts come back as ArrayBuffers.
 const APEX_PACK = window.APEX_PACK = {
@@ -26,10 +26,19 @@ async function apexPack(id, dir) {
   return parts;
 }
 // the packed GLBs carry Draco geometry; the decoder comes from the same three.js CDN as the other Blender maps
+// v68a KTX2 (Basis) textures, tools/sf2_ktx2.mjs: transcoded in workers to whatever the GPU keeps compressed (BC7 / BC1-3 on
+// desktops, ETC / ASTC on phones). One loader for the page (its workers stay warm); it needs the renderer to know the formats.
+let ktx2R = null, ktx2L = null;
+const setKTX2Renderer = (r) => { ktx2R = r; };
+function ktx2Loader() {
+  if (!ktx2L && ktx2R) ktx2L = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/').detectSupport(ktx2R);
+  return ktx2L;
+}
 async function apexGLTF(buf) {
   const L = new GLTFLoader(), D = new DRACOLoader();
   D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D);
+  const K = ktx2Loader(); if (K) L.setKTX2Loader(K);
   try { return await L.parseAsync(buf, ''); } finally { D.dispose(); }
 }
 
-export { apexGLTF, apexPack };
+export { apexGLTF, apexPack, setKTX2Renderer };

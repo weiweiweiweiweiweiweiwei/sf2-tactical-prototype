@@ -16,6 +16,7 @@
     "acorn-walk": "8.3.4",
     "draco3dgltf": "1.5.9",
     "esbuild": "0.24.0",
+    "ktx2-encoder": "^0.6.0",
     "playwright": "1.63.0"
   }
 }

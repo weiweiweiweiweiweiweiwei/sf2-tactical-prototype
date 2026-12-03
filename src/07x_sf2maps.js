@@ -281,7 +281,7 @@ function sf2TriMap(def) {
     async preload() {
       if (this._s2) return;
       const key = this.id, dir = `assets/maps/sf2-${key.slice(4)}/`;
-      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + 'map.js');
+      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + (/[?&]ktx2=([\w.]+)/.exec(location.search) || [0, 'map'])[1] + '.js'); // (v68a trial: ?ktx2=map_ktx2 loads that pack instead)
       const d = window.SF2_MAPS[key], bin = Uint8Array.from(atob(d.glb), (c) => c.charCodeAt(0)).buffer; d.glb = null;
       const gltf = await apexGLTF(bin);
       // v65w SF2's world is left-handed: the (x, z, −y) / 100 the builder and UModel share keeps the handedness, so every SF2 map came out

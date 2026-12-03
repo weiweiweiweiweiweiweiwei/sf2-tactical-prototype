@@ -30,3 +30,9 @@ assets/maps/apex-full/*
 
 # Apex Legends originals exported from the user's install (RSX, loop H5): local only since 10-28 (5A), shipped since 11-05 (user 全 A)
 # tools/guns/apex_* — v66w: the Apex guns ship (user 11-05)
+
+# desktop shell (12-02): Electron download and packaged builds
+desktop/node_modules/
+desktop/dist/
+# KTX2 trial packs (v68a)
+assets/maps/*/map_ktx2*.js

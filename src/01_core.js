@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { Sky } from 'three/addons/objects/Sky.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'; // v68a compressed map textures (tools/sf2_ktx2.mjs)
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -1270,4 +1271,4 @@ function loadoutDefs(mode, loadout) {
 }
 
 
-export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, shotRng, sleep, weaponStats, wrapAngle };
+export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, shotRng, sleep, weaponStats, wrapAngle };

@@ -1043,6 +1043,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { Sky } from "three/addons/objects/Sky.js";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -16262,10 +16263,22 @@ async function apexPack(id, dir) {
   return parts;
 }
 __name(apexPack, "apexPack");
+var ktx2R = null;
+var ktx2L = null;
+var setKTX2Renderer = /* @__PURE__ */ __name((r) => {
+  ktx2R = r;
+}, "setKTX2Renderer");
+function ktx2Loader() {
+  if (!ktx2L && ktx2R) ktx2L = new KTX2Loader().setTranscoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/").detectSupport(ktx2R);
+  return ktx2L;
+}
+__name(ktx2Loader, "ktx2Loader");
 async function apexGLTF(buf) {
   const L = new GLTFLoader(), D = new DRACOLoader();
   D.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
   L.setDRACOLoader(D);
+  const K = ktx2Loader();
+  if (K) L.setKTX2Loader(K);
   try {
     return await L.parseAsync(buf, "");
   } finally {
@@ -17345,7 +17358,7 @@ function sf2TriMap(def) {
     async preload() {
       if (this._s2) return;
       const key = this.id, dir = `assets/maps/sf2-${key.slice(4)}/`;
-      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + "map.js");
+      if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + (/[?&]ktx2=([\w.]+)/.exec(location.search) || [0, "map"])[1] + ".js");
       const d = window.SF2_MAPS[key], bin = Uint8Array.from(atob(d.glb), (c) => c.charCodeAt(0)).buffer;
       d.glb = null;
       const gltf = await apexGLTF(bin);
@@ -30674,6 +30687,7 @@ var App = class {
   constructor() {
     this.canvas = document.getElementById("game");
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: "high-performance", stencil: false });
+    setKTX2Renderer(r);
     r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     r.setSize(innerWidth, innerHeight);
     r.shadowMap.enabled = true;

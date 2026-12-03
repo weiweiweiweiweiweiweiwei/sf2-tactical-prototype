@@ -1,0 +1,16 @@
+{
+  "name": "sf2-desktop",
+  "productName": "SF2 Tactical",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop shell for the SF2 browser FPS: opens the game's web page in its own window on the discrete GPU.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-packager . \"SF2 Tactical\" --platform=win32 --arch=x64 --out=dist --overwrite --asar --ignore=^/dist"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.4",
+    "electron": "^38.8.6"
+  }
+}

@@ -3,6 +3,7 @@ import { ACOUSTICS, AudioEngine, GUN_PROFILES, HIT_SOUNDS } from './02_audio.js'
 import { CAO, MaterialLib, TextureFactory } from './03_textures.js';
 import { triBox, triHeight } from './04_collision.js';
 import { MapBuilder } from './06_mapbuilder.js';
+import { setKTX2Renderer } from './07u_apex.js';
 import { HDRI_BASE, MAPS, drawMapPreview } from './07_maps.js';
 import { InputManager } from './08_nav_input.js';
 import { SoldierFactory, WeaponModels, ensureGunModels, gunModelReady, loadGunModels } from './09_models.js';
@@ -25,7 +26,7 @@ import { Friends, fmtFriend } from './18d_friends.js';
 class App {
   constructor() {
     this.canvas = document.getElementById('game');
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance', stencil: false }); setKTX2Renderer(r);
     r.setPixelRatio(Math.min(devicePixelRatio, 1.5)); r.setSize(innerWidth, innerHeight);
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = THREE.SRGBColorSpace;

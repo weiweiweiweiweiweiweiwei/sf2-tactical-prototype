@@ -8,7 +8,7 @@ import { chromium } from 'playwright'; import http from 'node:http'; import fs f
 const ROOT = process.cwd(), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.json': 'application/json', '.cube': 'text/plain' };
 const srv = http.createServer((q, s) => { const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); s.end(); return; } s.writeHead(200, { 'Content-Type': T[path.extname(p).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(p).pipe(s); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}/index.html`;
+const base = `http://127.0.0.1:${srv.address().port}/index.html` + (process.env.Q ? '?' + process.env.Q : ''); // e.g. Q=ktx2=map_ktx2
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const page = await b.newPage({ viewport: { width: 1280, height: 720 } });
 await page.goto(base); await page.waitForFunction(() => window.app && window.SF2);
@@ -16,7 +16,7 @@ const all = await page.evaluate(() => SF2.MAPS.map((m, i) => ({ i, id: m.id, nam
 const want = process.argv[2] && process.argv[2] !== 'all' ? process.argv[2].split(',').map(Number) : all.map((m) => m.i);
 const rows = [], tex = [];
 for (const i of want) {
-  if (i > 0) { await page.goto(base + '?r=' + i); await page.waitForFunction(() => window.app && window.SF2); }
+  if (i > 0) { await page.goto(base + (base.includes('?') ? '&' : '?') + 'r=' + i); await page.waitForFunction(() => window.app && window.SF2); }
   const r = await page.evaluate(async (map) => {
     const S = SF2.Settings.data; S.quality = 'high'; Object.assign(S.lobby, { map, rule: 'tdm', allies: 5, enemies: 5 });
     await app.startMatch(); app.state = 'playing'; await new Promise((ok) => setTimeout(ok, 3000));
@@ -32,7 +32,7 @@ for (const i of want) {
     for (const [t, slot] of texs) {
       const im = t.image, w = (im && (im.width || (im.data && im.width))) || 0, h = (im && im.height) || 0; if (!w || !h) continue;
       const bpp = t.isCompressedTexture ? 1 : (t.type === T3.HalfFloatType ? 8 : t.type === T3.FloatType ? 16 : 4), depth = (im.depth || 1);
-      const bytes = w * h * depth * bpp * (t.generateMipmaps !== false && !t.isDataTexture ? 4 / 3 : 1); texBytes += bytes;
+      const bytes = t.isCompressedTexture && t.mipmaps ? t.mipmaps.reduce((s2, mm) => s2 + (mm.data ? mm.data.byteLength : 0), 0) : w * h * depth * bpp * (t.generateMipmaps !== false && !t.isDataTexture ? 4 / 3 : 1); texBytes += bytes;
       big.push({ name: (t.name || (im.src ? im.src.split('/').pop().slice(0, 40) : '') || slot), w, h, mb: +(bytes / 1048576).toFixed(1) });
     }
     big.sort((a, b) => b.mb - a.mb);
