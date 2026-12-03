@@ -26138,9 +26138,13 @@ var PostFX = class {
   pixelRatio() {
     return Math.max(0.5, Math.min(devicePixelRatio, (this.q || QUALITY.high).pr) * this.scale);
   }
+  minScale() {
+    const q = this.q || QUALITY.high;
+    return Math.max(q.minScale, 0.5 / Math.min(devicePixelRatio, q.pr));
+  }
   // Dynamic resolution: called by the app when frame time drifts.
   setScale(s) {
-    s = clamp(s, (this.q || QUALITY.high).minScale, 1);
+    s = clamp(s, this.minScale(), 1);
     if (Math.abs(s - this.scale) < 0.02) return;
     this.scale = s;
     this.r.setPixelRatio(this.pixelRatio());
@@ -33446,11 +33450,21 @@ var App = class {
           const busy = this.busyN / Math.max(1, this.busyF);
           this.busyN = this.busyF = 0;
           this.gpuBusy = busy;
-          if (this.frameMs > 20 || busy > 0.2) this.post.setScale(this.post.scale * 0.88);
-          else if (this.frameMs < 12 && busy < 0.03 && this.post.scale < 1) this.post.setScale(this.post.scale + 0.05);
+          if (this.frameMs > 20 || busy > 0.2) {
+            this.dynCeil = this.post.scale;
+            this.dynHold = 15;
+            this.post.setScale(this.post.scale * 0.88);
+          } else {
+            this.dynHold = Math.max(0, (this.dynHold || 0) - 1);
+            this.dynGood = this.frameMs < 18 && busy < 0.03 ? (this.dynGood || 0) + 1 : 0;
+            if (this.dynGood >= 2 && this.post.scale < 1 && !(this.dynHold > 0 && this.post.scale + 0.05 >= this.dynCeil - 5e-3)) {
+              this.dynGood = 0;
+              this.post.setScale(this.post.scale + 0.05);
+            }
+          }
           if (Settings.data.quality === "auto") {
             const q = this.post.q || QUALITY.high, i = Q_ORDER.indexOf(activeQuality());
-            this.autoSlow = (this.frameMs > 22 || busy > 0.3) && this.post.scale <= q.minScale + 0.01 ? (this.autoSlow || 0) + 1 : 0;
+            this.autoSlow = (this.frameMs > 22 || busy > 0.3) && this.post.scale <= this.post.minScale() + 0.01 ? (this.autoSlow || 0) + 1 : 0;
             this.autoFast = this.frameMs < 11 && busy < 0.02 && this.post.scale >= 0.999 ? (this.autoFast || 0) + 1 : 0;
             if (this.autoSlow >= 3 && i > 0) {
               setAutoQ(Q_ORDER[i - 1]);

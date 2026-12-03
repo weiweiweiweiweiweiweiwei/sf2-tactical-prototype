@@ -166,9 +166,11 @@ class LevelsPass extends Pass {
 class PostFX {
   constructor(renderer) { this.r = renderer; this.composer = null; this.flashAmt = 0; this.afterAmt = 0; this.flashDur = 1; this.hurt = 0; this.scale = 1; }
   pixelRatio() { return Math.max(0.5, Math.min(devicePixelRatio, (this.q || QUALITY.high).pr) * this.scale); }
+  minScale() { const q = this.q || QUALITY.high; return Math.max(q.minScale, 0.5 / Math.min(devicePixelRatio, q.pr)); }
   // Dynamic resolution: called by the app when frame time drifts.
   setScale(s) {
-    s = clamp(s, (this.q || QUALITY.high).minScale, 1); if (Math.abs(s - this.scale) < 0.02) return; this.scale = s;
+    // (v68f below the pixel-ratio floor of 0.5 a smaller scale changes nothing — low's 0.7 stops at 0.714 — so it is not a step)
+    s = clamp(s, this.minScale(), 1); if (Math.abs(s - this.scale) < 0.02) return; this.scale = s;
     this.r.setPixelRatio(this.pixelRatio()); this.r.setSize(innerWidth, innerHeight);
     if (this.composer) { this.composer.setPixelRatio(this.r.getPixelRatio()); this.composer.setSize(innerWidth, innerHeight); }
   }

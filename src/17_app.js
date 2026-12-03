@@ -1372,11 +1372,18 @@ class App {
         // 1 in flight is normal: the fence status reaches the page a little late (GTX 1650 Ti at 60 FPS: 0 → 75 %, 1 → 24 %, 2 → 0.8 %).
         if (this.dynT > 1) {
           this.dynT = 0; const busy = this.busyN / Math.max(1, this.busyF); this.busyN = this.busyF = 0; this.gpuBusy = busy;
-          if (this.frameMs > 20 || busy > 0.2) this.post.setScale(this.post.scale * 0.88); else if (this.frameMs < 12 && busy < 0.03 && this.post.scale < 1) this.post.setScale(this.post.scale + 0.05);
+          // v68f back up again: the old test (frame < 12 ms) can never pass under 60 Hz vsync (every frame is 16.7 ms), so once a
+          // spike pushed the resolution down it stayed there — Intel UHD sat at 960×540 with the GPU idle (busy 0 %). Now: GPU not
+          // queueing + frames at the display rate → +5 %; a level that just failed is not retried for 15 s (no see-saw).
+          if (this.frameMs > 20 || busy > 0.2) { this.dynCeil = this.post.scale; this.dynHold = 15; this.post.setScale(this.post.scale * 0.88); }
+          else {
+            this.dynHold = Math.max(0, (this.dynHold || 0) - 1); this.dynGood = this.frameMs < 18 && busy < 0.03 ? (this.dynGood || 0) + 1 : 0;
+            if (this.dynGood >= 2 && this.post.scale < 1 && !(this.dynHold > 0 && this.post.scale + 0.05 >= this.dynCeil - 0.005)) { this.dynGood = 0; this.post.setScale(this.post.scale + 0.05); }
+          }
           // auto quality: still slow at the lowest resolution for 3 s → one preset down; very fast at full resolution for 20 s → one up (never above the GPU's start preset)
           if (Settings.data.quality === 'auto') {
             const q = this.post.q || QUALITY.high, i = Q_ORDER.indexOf(activeQuality());
-            this.autoSlow = (this.frameMs > 22 || busy > 0.3) && this.post.scale <= q.minScale + 0.01 ? (this.autoSlow || 0) + 1 : 0;
+            this.autoSlow = (this.frameMs > 22 || busy > 0.3) && this.post.scale <= this.post.minScale() + 0.01 ? (this.autoSlow || 0) + 1 : 0;
             this.autoFast = this.frameMs < 11 && busy < 0.02 && this.post.scale >= 0.999 ? (this.autoFast || 0) + 1 : 0;
             if (this.autoSlow >= 3 && i > 0) { setAutoQ(Q_ORDER[i - 1]); this.autoSlow = 0; this.post.scale = 1; this.post.configure(m, AUTO_Q); this.hud.toast('畫質自動調整：' + Q_LABEL[AUTO_Q]); }
             else if (this.autoFast >= 20 && i < Q_ORDER.indexOf(this.autoCeil)) { setAutoQ(Q_ORDER[i + 1]); this.autoFast = 0; this.post.configure(m, AUTO_Q); }
