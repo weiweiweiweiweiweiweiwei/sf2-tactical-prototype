@@ -57,6 +57,10 @@ class Match {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(Settings.data.fov, innerWidth / innerHeight, 0.05, 600); this.camera.rotation.order = 'YXZ';
     this.collision = new CollisionWorld(); this.physics = new PhysicsWorld(this.scene, this.audio);
+    // v68i SF2 bCheckSoundOcclusion: shots behind a wall are muffled. A barrel poking past a crate edge is not "behind" it: the
+    // point 0.35 m above the muzzle (the shooter's eyes) counts too.
+    const col = this.collision, cam = this.camera, up = new THREE.Vector3();
+    this.audio.occluder = (p) => !col.segmentClear(cam.position, p) && !col.segmentClear(cam.position, up.set(p.x, p.y + 0.35, p.z));
     this.builder = new MapBuilder(this, def);
     progress(0.12, '建構地圖幾何'); await nextFrame();
     // v44: maps with Blender visuals (GLB) load them before building the colliders. v62t one shared load per map (def._preloadP): the

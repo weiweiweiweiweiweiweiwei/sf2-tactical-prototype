@@ -163,6 +163,32 @@ const ACOUSTICS = {
 
 // v67m SF2's volumes on our scale: an M4's Cue_WeaponFire (0.81 × modulator 1.4 = 1.13) is our close shot (0.95)
 const SF2_FB_K = 0.95 / 1.13;
+// v68i SF2 (UE3) style mixing (user 12-03: in a big firefight the stacked shots turned harsh, then everything went silent;
+// docs/research/sf2/sound-design.md). SF2 does not play every shot: other players' shots fade out logarithmically and are silent
+// past 40 m (M4 Cue_WeaponFire third-person SoundNodeAttenuation: RadiusMin 200, RadiusMax 4000 UU, low-pass 2800–4000), the
+// device only plays the loudest channels, sounds behind walls are muffled (bCheckSoundOcclusion), and there is no master
+// compressor — the mix keeps its own headroom. Ours had a −14 dB / 6:1 compressor plus a −1 dB limiter pinned for 20 s
+// (tools/_audiofight.mjs), 40 sample voices always full (the oldest cut every time) and HRTF on every voice within 14 m.
+const MIX = {
+  voices: 32,  // sample voices at once (UE3's usual MaxChannels): when full the QUIETEST one gives way, or the new one is not played
+  sfx: 24,     // short synthesized one-shots (impacts, casings, kicks, steps…) at once; past that the new one is skipped
+  hrtf: 6,     // HRTF panners at once (each is a convolution on the audio thread); the rest pan cheaply
+  chain: 2,    // your own automatic fire: only the last 2 shots ring on, older tails fade out (0.8 s M4 tails × 13 shots/s stacked to +3…+7 dBFS)
+};
+const SHOT_ATT = { min: 2, max: 40, lpMin: 28, lpMax: 40 }; // metres
+// UE logarithmic distance curve: full volume near, then −0.5·ln of the distance fraction (the UE3 formula itself is native
+// code in sf2.exe; this is the engine family's Logarithmic shape): 1 to ~7 m, −9 dB at 20 m, −17 dB at 30 m, 0 at 40 m.
+const attLog = (d, a) => (d <= a.min ? 1 : d >= a.max ? 0 : clamp(-0.5 * Math.log((d - a.min) / (a.max - a.min)), 0, 1));
+// SF2: your own shot is the Cue × 1.4 (first-person branch), everybody else's the Cue alone; × 1.2 because your own comes out of
+// its own compressor ~1.6 dB hotter than the plain path (tools/_audiomix.mjs: a bot at 5 m now sits 2.9 dB under your shot)
+const SHOT_OTHER = 1.2 / 1.4;
+// tools/_audiomix.mjs (old v68g vs this): steps, impacts, reloads come out as loud as under the old compressor (its make-up gain
+// lifted them ~6 dB), your own M4 peaks at −3 dBFS alone (it sat at −1.4, squeezed) so a fight has headroom before the limiter,
+// and the procedural banks (no SF2 recording) keep their old balance against the recordings (BANK_K).
+const OWN_K = 0.93, MIX_TRIM = 1.6, GUN_TRIM = 0.39, BANK_K = 1.15, BLAST_K = 0.85; // BLAST_K: explosions sat at the limiter
+// SF2's reload cues (ClipIn / ClipOut / Slide: 0.75 × modulator 1.4 = 1.05) sit just under its fire cue (1.13); our 0.8 had them
+// 7 dB over that once the compressor stopped squeezing them (an M4 reload peaked at +2.8 dBFS in tools/_audiofight.mjs)
+const MECH_K = GUN_TRIM * 1.05 / 1.13 / 0.8;
 class AudioEngine {
   static banks = {};
   static banksReady = false;
@@ -325,14 +351,34 @@ class AudioEngine {
     if (/[?&]check=/.test(location.search)) // tools/check.mjs --audio: count node churn (every SFX builds a small graph)
       for (const f of ['createGain', 'createBiquadFilter', 'createPanner', 'createOscillator', 'createBufferSource', 'createDelay', 'createWaveShaper', 'createStereoPanner']) { const o = ctx[f].bind(ctx); ctx[f] = (...a) => { this.nodesMade++; return o(...a); }; }
     // v23: never stay silent — resume whenever the browser suspends / interrupts the context (device switch, tab restore)
-    ctx.onstatechange = () => { if (ctx.state !== 'running' && ctx.state !== 'closed') setTimeout(() => ctx.resume().catch(() => {}), 120); };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx.state !== 'running') ctx.resume().catch(() => {}); });
+    ctx.onstatechange = () => { this._log('state', ctx.state); if (ctx === this.ctx && ctx.state !== 'running' && ctx.state !== 'closed') setTimeout(() => ctx.resume().catch(() => {}), 120); };
+    ctx.onerror = (e) => { if (ctx === this.ctx) this._restart('device error ' + (e && e.type || '')); }; // v68i Chrome: the output device failed
+    if (!this.visHook) { this.visHook = true; document.addEventListener('visibilitychange', () => { const c = this.ctx; if (c && !document.hidden && c.state !== 'running') c.resume().catch(() => {}); }); }
     this.master = ctx.createGain(); this.master.gain.value = this.volume;
     this.noise = this._makeNoise(3);
     this.tinn = ctx.createOscillator(); this.tinn.frequency.value = 3900; this.tinn.start();
+    this.sfxEnds = []; this.hrtfEnds = []; this.dropped = 0; this.sfxSkipped = 0;
     this._buildBus();
     this.setAcoustics(this.acoustics);
-    setInterval(() => this._watchdog(), 500);
+    clearInterval(this.wdTimer); this.wdTimer = setInterval(() => this._watchdog(), 500); this.wdLast = null;
+  }
+
+  // v68i what the audio did, for the next time it goes quiet: the last 40 events (bus rebuilds, context restarts / state
+  // changes), also in localStorage 'sf2.audioLog' so it survives a reload.
+  _log(k, why = '') {
+    const e = { at: new Date().toISOString().slice(11, 19), k, why: String(why), t: this.ctx ? +this.ctx.currentTime.toFixed(1) : 0, voices: this.voiceList.length, dropped: this.dropped || 0 };
+    (this.diag ||= []).push(e); if (this.diag.length > 40) this.diag.shift();
+    try { localStorage.setItem('sf2.audioLog', JSON.stringify(this.diag)); } catch (er) { /* storage full / blocked */ }
+  }
+  // v68i a stuck context (its clock stops while the browser calls it running, or the device failed): a new AudioContext.
+  // AudioBuffers are not tied to a context, so the banks, recordings and impulse carry over; the ambience is restarted.
+  _restart(why) {
+    const now = performance.now(); if (this.lastRestart && now - this.lastRestart < 5000) return; this.lastRestart = now;
+    const old = this.ctx; this.restarts = (this.restarts || 0) + 1; this._log('restart', why); console.warn(`[audio] context restarted (${why})`);
+    if (old) { old.onstatechange = null; old.onerror = null; old.close().catch(() => {}); }
+    this.ctx = null; this.upSet = false; this.musicOut = null; this.voiceList = [];
+    const busResets = this.busResets, made = this.nodesMade; this.init(); this.busResets = busResets; this.nodesMade = made;
+    if (this.ambKind && this.ambKind !== 'none') this.setAmbience(this.ambKind);
   }
 
   // Shared output stages. The muffle / echo low-passes and the compressor are recursive: ONE non-finite sample (an unstable
@@ -340,22 +386,28 @@ class AudioEngine {
   // watchdog rebuilds all of them (and cuts every voice still wired to the old inputs) when the output is ever non-finite.
   _buildBus() {
     const ctx = this.ctx;
-    for (const n of [this.master, this.tinn, this.dry, this.reverbIn, this.wet, this.echoIn, this.muffle, this.comp, this.tinnG, this.fb, this.fbMuffle, this.lim, ...(this.echoTaps || []).map((e) => e.g)])
+    for (const n of [this.master, this.tinn, this.dry, this.reverbIn, this.wet, this.echoIn, this.muffle, this.trim, this.ownOut, this.tinnG, this.fb, this.fbMuffle, this.lim, ...(this.echoTaps || []).map((e) => e.g)])
       if (n) try { n.disconnect(); } catch (e) { /* was not connected */ }
     this.muffle = ctx.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 22000; this.muffle.Q.value = 0.5;
-    this.comp = ctx.createDynamicsCompressor();
-    this.comp.threshold.value = -14; this.comp.knee.value = 10; this.comp.ratio.value = 6; this.comp.attack.value = 0.002; this.comp.release.value = 0.2;
-    this.probe = ctx.createAnalyser(); this.probe.fftSize = 2048; this.probeIn = ctx.createAnalyser(); this.probeIn.fftSize = 2048; this.probeBuf = new Float32Array(2048);
-    // v67m the hit / kill confirmations have their own way out, past the compressor (user 11-10: the hit sound got too quiet to
-    // hear). They land in the same instant as your own shot, the loudest thing in the mix, which pushed the compressor 10–11 dB
-    // down (tools/out/_killsnd.mjs) — a sniper's kill sound under its own crack. SF2 (UE3) has no master compressor: the hit is
-    // simply played louder than the shot (HitNormal_cue 1.5–2.0 against an M4's Cue_WeaponFire 0.81 × 1.4). A peak limiter at
-    // the very end keeps the sum from clipping (−1 dB; it only touches peaks, and both buses alike).
-    this.lim = ctx.createDynamicsCompressor(); this.lim.threshold.value = -1; this.lim.knee.value = 0; this.lim.ratio.value = 20; this.lim.attack.value = 0.001; this.lim.release.value = 0.06;
+    // v68i no master compressor (SF2 has none; ours sat at −14 dB / 6:1 through a whole firefight, its auto make-up lifting the
+    // quiet sounds ~6 dB): a fixed trim instead, the gunshots themselves brought down (GUN_TRIM) so a fight keeps its headroom.
+    this.trim = ctx.createGain(); this.trim.gain.value = MIX_TRIM;
+    this.probe = ctx.createAnalyser(); this.probe.fftSize = 2048; this.probeIn = ctx.createAnalyser(); this.probeIn.fftSize = 2048; this.probeOut = ctx.createAnalyser(); this.probeOut.fftSize = 2048; this.probeBuf = new Float32Array(2048);
+    // v67m the hit / kill confirmations have their own way out (user 11-10: the hit sound got too quiet to hear). SF2 (UE3) has no
+    // master compressor: the hit is simply played louder than the shot (HitNormal_cue 1.5–2.0 against an M4's Cue_WeaponFire
+    // 0.81 × 1.4). A peak limiter at the very end keeps the sum from clipping (−1 dB; it only touches peaks, both buses alike).
+    this.lim = ctx.createDynamicsCompressor(); this.lim.threshold.value = -1; this.lim.knee.value = 1; this.lim.ratio.value = 20; this.lim.attack.value = 0.002; this.lim.release.value = 0.1;
     this.fbMuffle = ctx.createBiquadFilter(); this.fbMuffle.type = 'lowpass'; this.fbMuffle.frequency.value = 22000; this.fbMuffle.Q.value = 0.5;
     this.fb = ctx.createGain(); this.fb.gain.value = this.volume; this.fb.connect(this.fbMuffle); this.fbMuffle.connect(this.lim);
-    this.master.connect(this.muffle); this.muffle.connect(this.comp); this.comp.connect(this.lim); this.lim.connect(ctx.destination); this.comp.connect(this.probe); this.master.connect(this.probeIn);
+    this.master.connect(this.muffle); this.muffle.connect(this.trim); this.trim.connect(this.lim); this.lim.connect(ctx.destination);
+    this.trim.connect(this.probe); this.master.connect(this.probeIn); this.lim.connect(this.probeOut);
     this.dry = ctx.createGain(); this.dry.connect(this.master);
+    // v68i your own gun has its own small compressor (only it): 0.8 s M4 tails at 13 shots/s stacked to +4 dBFS before the
+    // limiter, which then ducked the whole world while you fired. Here only the burst's onsets are held down; Chrome adds make-up
+    // gain to every DynamicsCompressor, OWN_K takes it back (a single shot comes out as without it).
+    this.ownIn = ctx.createGain(); this.ownComp = ctx.createDynamicsCompressor(); this.ownOut = ctx.createGain(); this.ownOut.gain.value = OWN_K;
+    this.ownComp.threshold.value = -14; this.ownComp.knee.value = 6; this.ownComp.ratio.value = 4; this.ownComp.attack.value = 0.001; this.ownComp.release.value = 0.15;
+    this.ownIn.connect(this.ownComp); this.ownComp.connect(this.ownOut); this.ownOut.connect(this.dry);
     this.reverbIn = ctx.createGain(); this.convolver = ctx.createConvolver(); this.wet = ctx.createGain(); this.wet.gain.value = 1;
     this.reverbIn.connect(this.convolver); this.convolver.connect(this.wet); this.wet.connect(this.master);
     this.echoIn = ctx.createGain(); this.echoIn.gain.value = 1;
@@ -365,19 +417,29 @@ class AudioEngine {
       this.echoIn.connect(d); d.connect(lp); lp.connect(g); g.connect(this.master);
       return { d, g };
     });
-    this.tinnG = ctx.createGain(); this.tinnG.gain.value = 0; this.tinn.connect(this.tinnG); this.tinnG.connect(this.comp);
+    this.tinnG = ctx.createGain(); this.tinnG.gain.value = 0; this.tinn.connect(this.tinnG); this.tinnG.connect(this.trim);
     this.voiceList = [];
   }
 
   // Poisoned stages show up either as NaN at the output or (Chrome resets a bad biquad itself, the compressor then stays mute
   // for seconds) as silence while the bus input clearly carries sound — measured with an injected NaN sample in tools/_audiowd.mjs.
   _peak(an) { const a = this.probeBuf; an.getFloatTimeDomainData(a); let pk = 0; for (let i = 0; i < a.length; i++) { const v = a[i]; if (!Number.isFinite(v)) return Infinity; if (v > pk) pk = v; else if (-v > pk) pk = -v; } return pk; }
+  // v68i also the very end (after the limiter — the hit-sound bus joins there, and it was never watched), and the clock: if the
+  // context says 'running' but its time stops while the page is visible, the analysers keep returning their last block (it looks
+  // like sound) — a new context is the only way back.
   _watchdog() {
-    if (!this.ctx || this.ctx.state !== 'running') return;
-    const out = this._peak(this.probe), inp = this.master.gain.value > 0.01 ? this._peak(this.probeIn) : 0;
-    this.muteTicks = out < 1e-5 && inp > 0.02 && Number.isFinite(inp) ? (this.muteTicks || 0) + 1 : 0;
-    if (out === Infinity || this.muteTicks >= 2) {
-      this.busResets++; this.muteTicks = 0; console.warn(`[audio] output bus ${out === Infinity ? 'non-finite' : 'mute'} — rebuilt`);
+    const ctx = this.ctx; if (!ctx) return;
+    const wall = performance.now(), last = this.wdLast; this.wdLast = { wall, t: ctx.currentTime };
+    if (ctx.state !== 'running' || document.hidden) { this.stallTicks = 0; return; }
+    if (last && wall - last.wall > 300 && wall - last.wall < 3000) {
+      this.stallTicks = ctx.currentTime - last.t < 0.02 ? (this.stallTicks || 0) + 1 : 0;
+      if (this.stallTicks >= 3) { this.stallTicks = 0; this._restart('clock stopped'); return; }
+    }
+    const pre = this._peak(this.probe), out = this._peak(this.probeOut), inp = this.master.gain.value > 0.01 ? this._peak(this.probeIn) : 0;
+    this.muteTicks = (pre < 1e-5 || out < 1e-5) && inp > 0.02 && Number.isFinite(inp) ? (this.muteTicks || 0) + 1 : 0;
+    if (pre === Infinity || out === Infinity || this.muteTicks >= 2) {
+      const why = pre === Infinity || out === Infinity ? 'non-finite' : 'mute';
+      this.busResets++; this.muteTicks = 0; console.warn(`[audio] output bus ${why} — rebuilt`); this._log('bus', why);
       this._buildBus(); this.setAcoustics(this.acoustics);
     }
   }
@@ -420,9 +482,31 @@ class AudioEngine {
 
   // Active bank voices, from their scheduled end times (does not depend on `onended` ever firing).
   _voices() { const now = this.ctx.currentTime; if (this.voiceList.some((v) => v.end <= now)) this.voiceList = this.voiceList.filter((v) => v.end > now); return this.voiceList.length; }
-  // v24 voice stealing: when the pool is full the OLDEST sound fades out (10 ms) instead of the new one being dropped —
-  // in a big firefight the old rule silenced every new gunshot, footstep and impact until earlier reverb tails ended.
-  _steal(max) { while (this._voices() >= max) { const v = this.voiceList.shift(), t = this.ctx.currentTime; try { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, 0.01); v.src.stop(t + 0.06); } catch (e) { /* already stopped */ } } }
+  // v68i the voice limit works like UE3's channel sort: when MIX.voices sounds already play, the one that is QUIETEST right now
+  // (its loudness as started — gain × distance × occlusion — decaying once its first 0.15 s are over, so a tail counts for
+  // little) gives way, fading out over 25 ms; if every playing one is louder than the newcomer, the newcomer is not played.
+  // (v24 cut the OLDEST with a 10 ms fade — in a big fight 40 voices stayed full and every new sound clicked an old one off.)
+  _admit(loud) {
+    if (this._voices() < MIX.voices) return true;
+    const now = this.ctx.currentTime; let qi = -1, ql = Infinity;
+    for (let i = 0; i < this.voiceList.length; i++) { const v = this.voiceList[i], a = now - v.t0, l = a < 0.15 ? v.loud : v.loud * Math.exp(-(a - 0.15) / 0.35); if (l < ql) { ql = l; qi = i; } }
+    if (!(loud > ql)) { this.dropped++; return false; }
+    const v = this.voiceList.splice(qi, 1)[0];
+    try { v.g.gain.cancelScheduledValues(now); v.g.gain.setValueAtTime(v.g.gain.value, now); v.g.gain.linearRampToValueAtTime(0, now + 0.025); v.src.stop(now + 0.04); } catch (e) { /* already stopped */ }
+    this.dropped++; return true;
+  }
+  // v68i short synthesized one-shots (impacts, casings, kicks, steps, landings): not past maxD metres, at most MIX.sfx at once
+  _sfx(pos, maxD, dur) {
+    if (pos && maxD && this.listener.distanceTo(pos) > maxD) return false;
+    const now = this.ctx.currentTime, l = this.sfxEnds;
+    if (l.length >= MIX.sfx) { let j = 0; for (let i = 0; i < l.length; i++) if (l[i] > now) l[j++] = l[i]; l.length = j; if (j >= MIX.sfx) { this.sfxSkipped++; return false; } }
+    l.push(now + dur); return true;
+  }
+  // v68i at most MIX.hrtf HRTF panners at once (a convolution each on the audio thread: 40 of them ≈ 15 % of a desktop core)
+  _hrtfOk(dur) {
+    const now = this.ctx.currentTime, l = this.hrtfEnds; let j = 0; for (let i = 0; i < l.length; i++) if (l[i] > now) l[j++] = l[i]; l.length = j;
+    if (j >= MIX.hrtf) return false; l.push(now + dur); return true;
+  }
 
   setListener(pos, fwd) {
     if (!this.ctx || !Number.isFinite(pos.x + pos.y + pos.z + fwd.x + fwd.y + fwd.z)) return; // a NaN reaching the graph silences the compressor for good
@@ -437,10 +521,11 @@ class AudioEngine {
   }
 
   // v23: HRTF (costly convolution per voice) only near the listener or when asked (footsteps); distant sources pan cheaply.
-  _panner(pos, ref = 4, roll = 1.1, hrtf = false) {
+  // v68i and only MIX.hrtf at a time (dur = how long this one holds its slot).
+  _panner(pos, ref = 4, roll = 1.1, hrtf = false, dur = 0.5) {
     if (!Number.isFinite(pos.x + pos.y + pos.z)) pos = this.listener;
     const p = this.ctx.createPanner();
-    p.panningModel = hrtf || this.listener.distanceTo(pos) < 14 ? 'HRTF' : 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = ref; p.rolloffFactor = roll; p.maxDistance = 250;
+    p.panningModel = (hrtf || this.listener.distanceTo(pos) < 14) && this._hrtfOk(dur) ? 'HRTF' : 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = ref; p.rolloffFactor = roll; p.maxDistance = 250;
     if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; } else p.setPosition(pos.x, pos.y, pos.z);
     return p;
   }
@@ -462,49 +547,65 @@ class AudioEngine {
     const bank = AudioEngine.banks[name];
     if (bank) this._playBuf(bank, pos, o);
   }
+  // o.att = an SF2 attenuation ({min, max, lpMin, lpMax} m: the UE log curve and its low-pass) instead of the panner's inverse
+  // distance; o.occl = behind a wall (muffled, quieter); o.prio scales the loudness the voice limit ranks it by.
   _playBuf(bank, pos = null, o = {}) {
-    this._steal(40);
-    const ctx = this.ctx, t = ctx.currentTime;
-    const src = ctx.createBufferSource(); src.buffer = pick(bank); src.playbackRate.value = rand(0.965, 1.035) * (o.rate || 1);
-    const g = ctx.createGain(); g.gain.value = o.gain ?? 1;
+    const ctx = this.ctx, t = ctx.currentTime, d = pos ? this.listener.distanceTo(pos) : 0;
+    const att = pos && o.att ? attLog(d, o.att) : 1, ref = o.ref || 6, roll = o.att ? 0 : o.roll ?? 1.0;
+    const gain = (o.gain ?? 1) * att * (o.occl ? 0.55 : 1); if (gain < 0.002) return;
+    const loud = gain * (pos && !o.att ? ref / (ref + roll * Math.max(0, d - ref)) : 1) * (o.prio || 1); if (!this._admit(loud)) return;
+    const buf = pick(bank), src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rand(0.965, 1.035) * (o.rate || 1);
+    const g = ctx.createGain(); g.gain.value = gain;
     src.connect(g);
     let node = g, delay = 0, send = this.acoustics.wet * (o.send ?? 1), echo = this.acoustics.echo * 0.8 * (o.echo ?? 1);
+    const dur = buf.duration / src.playbackRate.value;
     if (pos) {
-      const d = this.listener.distanceTo(pos);
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = clamp(20000 * Math.exp(-d / (o.lpDist || 42)), o.lpMin || 1200, 20000);
-      g.connect(lp);
-      const pn = this._panner(pos, o.ref || 6, o.roll ?? 1.0); lp.connect(pn); node = pn;
+      let f = o.att ? (d <= o.att.lpMin ? 20000 : 20000 * Math.exp(-2.4 * (d - o.att.lpMin) / (o.att.lpMax - o.att.lpMin))) : clamp(20000 * Math.exp(-d / (o.lpDist || 42)), o.lpMin || 1200, 20000);
+      if (o.occl) f = Math.min(f, 1000);
+      if (f < 19000) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = f; node.connect(lp); node = lp; }
+      const pn = this._panner(pos, ref, roll, false, Math.min(dur, 1.5)); node.connect(pn); node = pn;
       send *= 1 + clamp(d / 45, 0, 1.4); echo *= 1 + clamp(d / 60, 0, 1.0);
       if (d > 18) delay = Math.min(d / 343, 0.3);
     }
-    node.connect(this.dry);
-    const s = ctx.createGain(); s.gain.value = send; node.connect(s); s.connect(this.reverbIn);
-    if (echo > 0) { const e = ctx.createGain(); e.gain.value = echo; node.connect(e); e.connect(this.echoIn); }
+    node.connect(o.chain ? this.ownIn : this.dry);
+    if (send > 0.002) { const s = ctx.createGain(); s.gain.value = send; node.connect(s); s.connect(this.reverbIn); }
+    if (echo > 0.002) { const e = ctx.createGain(); e.gain.value = echo; node.connect(e); e.connect(this.echoIn); }
     src.start(t + delay);
-    this.voiceList.push({ src, g, end: t + delay + src.buffer.duration / src.playbackRate.value });
+    const v = { src, g, t0: t + delay, end: t + delay + dur, loud }; this.voiceList.push(v);
+    if (o.chain) { // v68i a gun's own successive shots: older tails make room (fade 80 ms) once MIX.chain newer ones play
+      const c = this.chain ||= []; for (let i = c.length - 1; i >= 0; i--) if (c[i].end <= t) c.splice(i, 1);
+      c.push(v); while (c.length > MIX.chain) { const old = c.shift(); try { old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + 0.08); old.src.stop(t + 0.1); old.end = t + 0.1; } catch (e) { /* already stopped */ } }
+    }
   }
 
   // v34: near shots (own + within 30 m) = the procedural banks (deep, dry, punchy — the user preferred them to the CC0 recordings,
   // which sounded thin) plus a live sub-bass kick; beyond 30 m the far-perspective recording (its natural echo is the point there).
   // Room reverb / echo scale with distance: up close it is almost dry.
+  // v68i SF2's rules for everybody else's shot (pos): the log fade to silence at 40 m with its low-pass from 28 m (SHOT_ATT),
+  // 1/1.4 of your own shot's level, muffled through walls (this.occluder, set by the match: true when a wall is in between),
+  // and ranked under your own in the voice limit. Your own shot (no pos) always plays.
   gunshot(sound, pos = null, rate = 1, sf2 = null) {
     if (!this.ctx) return;
+    const d = pos ? this.listener.distanceTo(pos) : 0; if (pos && d >= SHOT_ATT.max) return;
+    const occl = !!(pos && d > 3 && this.occluder && this.occluder(pos)), lv = GUN_TRIM * (pos ? SHOT_OTHER : 1);
+    const base = pos ? { att: SHOT_ATT, occl, prio: 1 } : { prio: 4, chain: true };
     // v61 a gun with SF2's own recordings (def.sf2): its fire takes up close, its _T takes past 30 m
     const own = sf2 && AudioEngine.samplesReady && this._s(`sf2_${sf2}_fire`);
     if (own) {
-      const d = pos ? this.listener.distanceTo(pos) : 0, far = d > 30 && this._s(`sf2_${sf2}_far`), wet = clamp(d / 30, 0, 1);
-      this._playBuf(far || own, pos, far ? { gain: 1.35, rate, lpDist: 95, send: 0.75 } : { gain: pos ? 1.1 : 0.95, rate, send: 0.08 + wet * 0.5, echo: 0.1 + wet * 0.6 });
+      const far = d > 30 && this._s(`sf2_${sf2}_far`), wet = clamp(d / 30, 0, 1);
+      this._playBuf(far || own, pos, far ? { ...base, gain: 1.23 * lv, rate, send: 0.75 } : { ...base, gain: lv, rate, send: 0.08 + wet * 0.5, echo: 0.1 + wet * 0.6 });
       return;
     }
     const fs = this._s('gunfar_' + sound) ? sound : GUN_FAR[sound] || sound; // v47 own-voice guns borrow a far recording
-    const d = pos ? this.listener.distanceTo(pos) : 0, far = d > 30 && AudioEngine.samplesReady ? this._s('gunfar_' + fs) : null;
-    if (far) { this._playBuf(far, pos, { gain: 1.35, rate: (AudioEngine.sampleRate[fs] || 1) * rate, lpDist: 95, send: 0.75 }); return; }
+    const far = d > 30 && AudioEngine.samplesReady ? this._s('gunfar_' + fs) : null;
+    if (far) { this._playBuf(far, pos, { ...base, gain: 1.23 * lv, rate: (AudioEngine.sampleRate[fs] || 1) * rate, send: 0.75 }); return; }
     const wet = clamp(d / 30, 0, 1);
-    this.playBank(sound, pos, { gain: pos ? 1.1 : 0.95, rate, send: 0.12 + wet * 0.6, echo: 0.15 + wet * 0.7 });
-    const k = GUN_KICK[sound]; if (k && d < 22) this._kick(pos, k * (pos ? 0.7 : 1));
+    this.playBank(sound, pos, { ...base, gain: lv * BANK_K, rate, send: 0.12 + wet * 0.6, echo: 0.15 + wet * 0.7 });
+    const k = GUN_KICK[sound], a = pos ? attLog(d, SHOT_ATT) : 1; if (k && a > 0.3 && !occl) this._kick(pos, k * GUN_TRIM * (pos ? 0.7 * a : 1));
   }
   // sub-bass kick under a close shot: felt more than heard (55 → 32 Hz sine, saturated)
   _kick(pos, g) {
+    if (!this._sfx(null, 0, 0.45)) return;
     const ctx = this.ctx, t = ctx.currentTime + 0.002, out = pos ? this._bus(pos, 0, 6, 0, 0.9) : this.dry;
     const o = ctx.createOscillator(), e = ctx.createGain(); o.type = 'sine';
     o.frequency.setValueAtTime(72, t); o.frequency.exponentialRampToValueAtTime(34, t + 0.11);
@@ -514,12 +615,12 @@ class AudioEngine {
 
   // Explosions carry across the whole map: large refDistance + an extra sub-bass rumble that barely attenuates.
   explosion(kind, pos) {
-    const o = { gain: kind === 'flash' ? 1.5 : 2.0, ref: kind === 'flash' ? 14 : 26, roll: 0.8, send: 0.9, lpDist: 90, lpMin: 500 }, rec = this.ctx && this._s(kind === 'flash' ? 'sf2_flash' : 'sf2_he');
-    if (rec) this._playBuf(rec, pos, Object.assign(o, { gain: kind === 'flash' ? 1.4 : 1.8 })); // v64e SF2's own M67 / M84 explosions
+    const o = { gain: (kind === 'flash' ? 1.5 : 2.0) * GUN_TRIM * BLAST_K, ref: kind === 'flash' ? 14 : 26, roll: 0.8, send: 0.9, lpDist: 90, lpMin: 500, prio: 3 }, rec = this.ctx && this._s(kind === 'flash' ? 'sf2_flash' : 'sf2_he');
+    if (rec) this._playBuf(rec, pos, Object.assign(o, { gain: (kind === 'flash' ? 1.4 : 1.8) * GUN_TRIM * BLAST_K })); // v64e SF2's own M67 / M84 explosions
     else this.playBank(kind === 'flash' ? 'flash' : 'he', pos, o);
     if (!this.ctx || kind === 'flash') return;
     const d = this.listener.distanceTo(pos), t = this.ctx.currentTime + Math.min(d / 343, 0.4), out = this._bus(pos, 0.2, 60);
-    this._osc('sine', t, 62, 26, 1.3, out, 0.9, 0.004); this._nb(t, out, 'lowpass', 180, 0.7, 0.8, 0.01, 1.1);
+    this._osc('sine', t, 62, 26, 1.3, out, 0.9 * GUN_TRIM, 0.004); this._nb(t, out, 'lowpass', 180, 0.7, 0.8 * GUN_TRIM, 0.01, 1.1);
   }
 
   // Flashbang / blast deafening: tinnitus tone + master low-pass that slowly recovers.
@@ -679,7 +780,7 @@ class AudioEngine {
 
   // Footsteps: dry, strictly positional (HRTF + inverse distance); o.pitch = per-soldier timbre, o.occluded = heard through a wall.
   footstep(pos, surface = 'concrete', loud = 1, o = {}) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(pos, 45, 0.3)) return;
     const t = this.ctx.currentTime, k = o.pitch || 1, out = this._bus(pos, 0.03, 3, o.occluded ? 720 : 0, 1.1, true);
     if (o.occluded) loud *= 0.6;
     // v66o SF2's own steps (user 11-01): per surface the walk / run step (Cue_Run_*) or, sprinting, the dash step (Cue_Dash_*) — o.dash;
@@ -716,7 +817,7 @@ class AudioEngine {
   }
 
   land(pos, surface, strength) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(pos, 45, 0.3)) return;
     const t = this.ctx.currentTime, out = this._bus(pos, 0.15, 3), s = clamp(strength, 0.3, 1.4);
     const sl = this._s('sf2land_' + surface) || this._s('sf2land_concrete'); // v66o SF2's own landing (Cue_Land_*)
     const rec = this._s('step_' + surface) || this._s('step_concrete'), c = this._s('cloth');
@@ -731,9 +832,9 @@ class AudioEngine {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, out = this._bus(pos, 0.06, 2);
     const own = sf2 && this._s(`sf2_${sf2}_${type.replace(/_p$|_rifle$|_pistol$/, '')}`); // v61 the gun's own SF2 recording (magout / magin / charge / draw)
-    if (own) { this._one(pick(own), out, 0.8, 0.98 + Math.random() * 0.04); return; }
+    if (own) { this._one(pick(own), out, 0.8 * MECH_K, 0.98 + Math.random() * 0.04); return; }
     const R = MECH_REC[type], rec = R && this._s(R[0]);
-    if (rec) { this._one(pick(rec), out, R[1], R[2] * (0.96 + Math.random() * 0.08)); return; } // v54 real recording first
+    if (rec) { this._one(pick(rec), out, R[1] * MECH_K, R[2] * (0.96 + Math.random() * 0.08)); return; } // v54 real recording first
     if (type.endsWith('_p')) type = type.slice(0, -2);
     const click = (dt, f, q, pk, dec) => this._nb(t + dt, out, 'bandpass', f, q, pk, 0.001, dec);
     switch (type) {
@@ -791,7 +892,7 @@ class AudioEngine {
   }
 
   nadeBounce(pos, strength) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(pos, 45, 0.1)) return;
     const now = this.ctx.currentTime; if (now - this.lastBounce < 0.05) return; this.lastBounce = now;
     const out = this._bus(pos, 0.1, 2), s = clamp(strength, 0.2, 1);
     this._nb(now, out, 'bandpass', rand(2600, 3600), 8, 0.45 * s, 0.001, 0.05);
@@ -825,7 +926,7 @@ class AudioEngine {
   }
 
   impact(pos, material) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(pos, 30, 0.15)) return;
     const t = this.ctx.currentTime, out = this._bus(pos, 0.2, 2);
     const rec = this._s(material === 'metal' ? 'hitmetal' : material === 'wood' ? 'hitwood' : material === 'glass' ? 'hitglass' : '');
     if (rec) this._one(pick(rec), out, material === 'glass' ? 0.32 : 0.24, (material === 'metal' ? 1.35 : 1.15) + Math.random() * 0.25); // recorded layer under the crack
@@ -839,7 +940,7 @@ class AudioEngine {
   }
 
   flyby(pos) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(null, 0, 0.15)) return;
     const t = this.ctx.currentTime, out = this._bus(pos, 0.04, 1.5);
     const f = this._nb(t, out, 'bandpass', 3000, 3, 0.3, 0.01, 0.12);
     f.frequency.setValueAtTime(4500, t); f.frequency.exponentialRampToValueAtTime(1400, t + 0.13);
@@ -847,7 +948,7 @@ class AudioEngine {
   }
 
   casing(pos) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this._sfx(pos, 12, 0.08)) return;
     const now = this.ctx.currentTime; if (now - this.lastCasing < 0.03) return; this.lastCasing = now;
     const out = this._bus(pos, 0.05, 1);
     this._osc('sine', now, rand(4200, 5600), rand(4000, 5200), 0.08, out, 0.06);
