@@ -4687,6 +4687,13 @@ function calcDamage(def, part, dist, mult = 1, apex = false) {
   return base * m * mult;
 }
 __name(calcDamage, "calcDamage");
+function b64bytes(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const a = atob(s), u = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) u[i] = a.charCodeAt(i);
+  return u;
+}
+__name(b64bytes, "b64bytes");
 var FrameProfiler = class {
   static {
     __name(this, "FrameProfiler");
@@ -11569,7 +11576,7 @@ async function satPreload(def) {
       document.head.appendChild(s);
     });
     if (window.SAT_GLB) {
-      const bin = Uint8Array.from(atob(window.SAT_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+      const bin = b64bytes(window.SAT_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
       D.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
       L.setDRACOLoader(D);
       def._glb = await L.parseAsync(bin, "");
@@ -15154,7 +15161,7 @@ MAPS.push({
         document.head.appendChild(s);
       });
       if (window.RYOKAN_GLB) {
-        const bin = Uint8Array.from(atob(window.RYOKAN_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+        const bin = b64bytes(window.RYOKAN_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
         D.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
         L.setDRACOLoader(D);
         this._glb = await L.parseAsync(bin, "");
@@ -16204,7 +16211,7 @@ MAPS.push({
         document.head.appendChild(s);
       });
       if (window.SKY_GLB) {
-        const bin = Uint8Array.from(atob(window.SKY_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+        const bin = b64bytes(window.SKY_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
         D.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
         L.setDRACOLoader(D);
         this._glb = await L.parseAsync(bin, "");
@@ -16938,6 +16945,24 @@ MAPS.push(apexTriMap({
 }));
 
 // src/07x_sf2maps.js
+function soupHash(P, I) {
+  let h = 2166136261;
+  for (const A of [P, I]) {
+    const u = new Uint32Array(A.buffer, A.byteOffset, A.byteLength >> 2);
+    for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619) >>> 0;
+    h = Math.imul(h ^ u.length, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+__name(soupHash, "soupHash");
+function sf2NavDecode(N) {
+  const buf = /* @__PURE__ */ __name((k, T) => {
+    const b = b64bytes(N[k]);
+    return new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT);
+  }, "buf");
+  return N._dec || (N._dec = { key: N.key, pos: buf("pos", Float32Array), flags: b64bytes(N.flags), start: buf("start", Uint32Array), to: buf("to", Uint32Array), cost: buf("cost", Float32Array) });
+}
+__name(sf2NavDecode, "sf2NavDecode");
 var sf2MapScript = /* @__PURE__ */ __name((src) => new Promise((res, rej) => {
   const s = document.createElement("script");
   s.src = src;
@@ -17033,7 +17058,7 @@ function sf2LightOf(src) {
   const node = src.userData.lm || src.userData.lmr ? src : src.parent, ud = node && node.userData || {};
   if (ud.lm) return { tex: ud.lm.nac, max: ud.lm.max, ns: ud.lm.ns, ms: ud.lm.ms, cs: ud.lm.cs, cb: ud.lm.cb };
   if (!ud.lmr) return {};
-  const v = ud._lmr || (ud._lmr = Uint8Array.from(atob(ud.lmr.raw), (c) => c.charCodeAt(0)));
+  const v = ud._lmr || (ud._lmr = b64bytes(ud.lmr.raw));
   let off = 0;
   if (node !== src) for (const c of node.children) {
     if (c === src) break;
@@ -17206,7 +17231,7 @@ function sf2StairRamp(o) {
 }
 __name(sf2StairRamp, "sf2StairRamp");
 function sf2TerrainGeo(T) {
-  const nx = T.nx, ny = T.ny, H = new Float32Array(Uint8Array.from(atob(T.h), (c2) => c2.charCodeAt(0)).buffer), W = Uint8Array.from(atob(T.w), (c2) => c2.charCodeAt(0));
+  const nx = T.nx, ny = T.ny, H = new Float32Array(b64bytes(T.h).buffer), W = b64bytes(T.w);
   const P = new Float32Array(nx * ny * 3), G = new Float32Array(nx * ny * 2), hole = new Set(T.holes || []), I = [];
   const c = Math.cos(T.yaw || 0), sn = Math.sin(T.yaw || 0);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -17376,7 +17401,9 @@ function sf2TriMap(def) {
       if (this._s2) return;
       const key = this.id, dir = `assets/maps/sf2-${key.slice(4)}/`;
       if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + "map.js");
-      const d = window.SF2_MAPS[key], bin = Uint8Array.from(atob(d.glb), (c) => c.charCodeAt(0)).buffer;
+      if (!(window.SF2_NAV && window.SF2_NAV[key]) && !/[?&]navbake\b/.test(location.search)) await sf2MapScript(dir + "nav.js").catch(() => {
+      });
+      const d = window.SF2_MAPS[key], bin = b64bytes(d.glb).buffer;
       d.glb = null;
       const gltf = await apexGLTF(bin);
       if (this.mirror !== false) gltf.scene.scale.z = -1;
@@ -17422,7 +17449,8 @@ function sf2TriMap(def) {
         for (let i = 0; i < TI.count; i++) idx.push(base + TI.getX(i));
         all.union(tgeo.boundingBox);
       }
-      const soup = new TriSoup(new Float32Array(pos), new Uint32Array(idx), "concrete");
+      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, "concrete");
+      this._navKeyBase = "sf2|" + (this.mirror !== false) + "|" + soupHash(sP, sI);
       if (this.mirror !== false && !d.meta.mirrored) {
         for (const st of d.meta.starts) {
           st.pos[2] = -st.pos[2];
@@ -17482,6 +17510,9 @@ function sf2TriMap(def) {
       return { pts: pts.length ? pts : [new THREE.Vector3(...S[0].pos)], yaw: S[0].yaw };
     },
     build(b) {
+      b.navKeyBase = this._navKeyBase;
+      const N = window.SF2_NAV && window.SF2_NAV[this.id];
+      if (N) b.navCache = sf2NavDecode(N);
       const S = this._s2 && this._s2.meta.starts;
       if (S) for (const s of S) {
         const t = s.team === 0 ? "alpha" : "bravo";
@@ -17669,7 +17700,30 @@ MAPS.push(sf2TriMap({
 }));
 
 // src/08_nav_input.js
-var NavGraph = class {
+function navHash(parts) {
+  let h = 2166136261;
+  const mix = /* @__PURE__ */ __name((x) => {
+    h = Math.imul(h ^ x, 16777619) >>> 0;
+  }, "mix");
+  for (const v of parts) {
+    if (v && v.buffer instanceof ArrayBuffer) {
+      const u = new Uint32Array(v.buffer, v.byteOffset, v.byteLength >> 2);
+      for (let i = 0; i < u.length; i++) mix(u[i]);
+      mix(v.byteLength);
+    } else {
+      const t = String(v);
+      for (let i = 0; i < t.length; i++) mix(t.charCodeAt(i));
+      mix(t.length);
+    }
+  }
+  return h.toString(36);
+}
+__name(navHash, "navHash");
+var srcOf = /* @__PURE__ */ __name((o) => o ? Object.getOwnPropertyNames(o).map((k) => {
+  const f = Object.getOwnPropertyDescriptor(o, k).value;
+  return typeof f === "function" ? k + f : "";
+}).join("") : "", "srcOf");
+var NavGraph = class _NavGraph {
   static {
     __name(this, "NavGraph");
   }
@@ -17740,9 +17794,60 @@ var NavGraph = class {
       if (l) for (const n of l) fn(n);
     }
   }
+  // v68c the key of this map's sampled graph (null: this map has no stable base to key on)
+  cacheKey(builder, def) {
+    if (!builder.navKeyBase) return null;
+    const pt = /* @__PURE__ */ __name((p) => [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)], "pt");
+    const seeds = JSON.stringify({
+      L: def.navLevels,
+      g: def.navGrid,
+      s: def.navStep,
+      c: this.climb,
+      r: this.bodyR,
+      B: this.bounds,
+      z: builder.zones && builder.zones.alpha,
+      R: builder.navRegions,
+      X: builder.navExtra.map(pt),
+      C: builder.navChains.map((c) => [c.ladder ? 1 : 0, c.force ? 1 : 0, c.cost || 1, c.map(pt)])
+    });
+    return navHash([builder.navKeyBase, seeds, srcOf(_NavGraph.prototype), srcOf(Object.getPrototypeOf(this.col)), srcOf(this.col.tris && Object.getPrototypeOf(this.col.tris))]);
+  }
+  // v68c the graph as typed arrays (nodes, flags, links in order) — what tools/sf2_navbake.mjs stores
+  serialize() {
+    const n = this.nodes.length, pos = new Float32Array(n * 3), flags = new Uint8Array(n), start = new Uint32Array(n + 1), to = [], cost = [];
+    this.nodes.forEach((d, i) => {
+      pos.set([d.p.x, d.p.y, d.p.z], i * 3);
+      flags[i] = (d.p.ladder ? 1 : 0) | (d.p.terr ? 2 : 0) | (d.ok ? 4 : 0);
+      start[i] = to.length;
+      for (const e of d.edges) {
+        to.push(e.to);
+        cost.push(e.cost);
+      }
+    });
+    start[n] = to.length;
+    return { key: this.key, pos, flags, start, to: new Uint32Array(to), cost: new Float32Array(cost) };
+  }
+  _fromCache({ pos, flags, start, to, cost }) {
+    for (let i = 0; i < flags.length; i++) {
+      const n = this._add(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+      if (flags[i] & 1) n.p.ladder = true;
+      if (flags[i] & 2) n.p.terr = true;
+      n.ok = !!(flags[i] & 4);
+      for (let k = start[i]; k < start[i + 1]; k++) n.edges.push({ to: to[k], cost: cost[k] });
+    }
+    this.valid = this.nodes.filter((n) => n.ok);
+    this.groundNodes = this.valid.filter((n) => this.rel(n.p) < 0.6);
+    this.upperNodes = this.valid.filter((n) => this.rel(n.p) > 2.5);
+  }
   build(builder, def) {
     if (builder.navBaked) {
       this._baked(builder.navBaked);
+      return;
+    }
+    this.key = this.cacheKey(builder, def);
+    if (this.key && builder.navCache && builder.navCache.key === this.key) {
+      this._fromCache(builder.navCache);
+      this.fromCache = true;
       return;
     }
     const B = def.bounds, step = def.navGrid || 2, T = this.col.terrain;
@@ -18534,7 +18639,7 @@ async function parseGunGlb(id) {
   })());
   const b64 = window.GUN_GLB && window.GUN_GLB[id];
   if (!b64) return;
-  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, gltf = await L.parseAsync(bin, ""), parts = [], marks = {};
+  const bin = b64bytes(b64).buffer, gltf = await L.parseAsync(bin, ""), parts = [], marks = {};
   delete window.GUN_GLB[id];
   if (gltf.animations.length) {
     GUN_RIGS[id] = gltf;
@@ -30705,6 +30810,7 @@ var App = class {
     this.canvas = document.getElementById("game");
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: "high-performance", stencil: false });
     setKTX2Renderer(r);
+    r.debug.checkShaderErrors = !/^https?:$/.test(location.protocol) || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /[?&]debug\b/.test(location.search);
     r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     r.setSize(innerWidth, innerHeight);
     r.shadowMap.enabled = true;

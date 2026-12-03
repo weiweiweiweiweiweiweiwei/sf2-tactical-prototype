@@ -1,4 +1,4 @@
-import { THREE } from './01_core.js';
+import { b64bytes, THREE } from './01_core.js';
 import { TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
 import { apexGLTF } from './07u_apex.js';
@@ -9,6 +9,10 @@ import { TriGround } from './07w_skulltown.js';
    shipped as assets/maps/sf2-<map>/map.js (window.SF2_MAPS[id]). The collision is the GLB's own triangles (the sky dome and other
    meshes bigger than 300 m left out), spawns ring each team's SF2 player start, bots sample the floors at run time (navLevels).
    ===================================================================== */
+// v68c the collision triangles' fingerprint (FNV-1a over their bytes) and the baked nav's arrays (base64 in nav.js)
+function soupHash(P, I) { let h = 0x811c9dc5; for (const A of [P, I]) { const u = new Uint32Array(A.buffer, A.byteOffset, A.byteLength >> 2); for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 0x01000193) >>> 0; h = Math.imul(h ^ u.length, 0x01000193) >>> 0; } return h.toString(36); }
+function sf2NavDecode(N) { const buf = (k, T) => { const b = b64bytes(N[k]); return new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT); };
+  return N._dec || (N._dec = { key: N.key, pos: buf('pos', Float32Array), flags: b64bytes(N.flags), start: buf('start', Uint32Array), to: buf('to', Uint32Array), cost: buf('cost', Float32Array) }); }
 const sf2MapScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.appendChild(s); });
 
 // v65u user 10-29: Alcatraz and Dust City taken off the map list ("almost unplayable"); the builder and their files stay for
@@ -79,7 +83,7 @@ function sf2LightOf(src) {
   const node = src.userData.lm || src.userData.lmr ? src : src.parent, ud = (node && node.userData) || {};
   if (ud.lm) return { tex: ud.lm.nac, max: ud.lm.max, ns: ud.lm.ns, ms: ud.lm.ms, cs: ud.lm.cs, cb: ud.lm.cb };
   if (!ud.lmr) return {};
-  const v = ud._lmr || (ud._lmr = Uint8Array.from(atob(ud.lmr.raw), (c) => c.charCodeAt(0)));
+  const v = ud._lmr || (ud._lmr = b64bytes(ud.lmr.raw));
   let off = 0; if (node !== src) for (const c of node.children) { if (c === src) break; if (c.isMesh) off += c.geometry.attributes.position.count; }
   return { v, off, ns: ud.lmr.ns, ms: ud.lmr.ms };
 }
@@ -184,7 +188,7 @@ function sf2StairRamp(o) {
 // less its holes, as positions + indices for the triangle soup and a mesh whose material blends the four layers by their painted
 // weights (layer 0 underneath, each next one mixed over it by its alpha), tiled every MappingScale quads, turned by MappingRotation
 function sf2TerrainGeo(T) {
-  const nx = T.nx, ny = T.ny, H = new Float32Array(Uint8Array.from(atob(T.h), (c) => c.charCodeAt(0)).buffer), W = Uint8Array.from(atob(T.w), (c) => c.charCodeAt(0));
+  const nx = T.nx, ny = T.ny, H = new Float32Array(b64bytes(T.h).buffer), W = b64bytes(T.w);
   const P = new Float32Array(nx * ny * 3), G = new Float32Array(nx * ny * 2), hole = new Set(T.holes || []), I = [];
   const c = Math.cos(T.yaw || 0), sn = Math.sin(T.yaw || 0); // (v65z the actor's yaw about its Location, UE x / y = game x / z here)
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = i + j * nx, u = i * T.dx, w = j * T.dz; P[k * 3] = T.x0 + u * c - w * sn; P[k * 3 + 1] = H[k]; P[k * 3 + 2] = T.z0 + u * sn + w * c; G[k * 2] = i; G[k * 2 + 1] = j; }
@@ -282,7 +286,8 @@ function sf2TriMap(def) {
       if (this._s2) return;
       const key = this.id, dir = `assets/maps/sf2-${key.slice(4)}/`;
       if (!(window.SF2_MAPS && window.SF2_MAPS[key])) await sf2MapScript(dir + 'map.js');
-      const d = window.SF2_MAPS[key], bin = Uint8Array.from(atob(d.glb), (c) => c.charCodeAt(0)).buffer; d.glb = null;
+      if (!(window.SF2_NAV && window.SF2_NAV[key]) && !/[?&]navbake\b/.test(location.search)) await sf2MapScript(dir + 'nav.js').catch(() => {}); // (v68c the baked bot nav, tools/sf2_navbake.mjs — optional)
+      const d = window.SF2_MAPS[key], bin = b64bytes(d.glb).buffer; d.glb = null;
       const gltf = await apexGLTF(bin);
       // v65w SF2's world is left-handed: the (x, z, −y) / 100 the builder and UModel share keeps the handedness, so every SF2 map came out
       // mirrored (user 10-29: Desert Camp's hut on the wrong side). One flip of z here mirrors it back — collision winding, starts, ladders follow
@@ -311,7 +316,8 @@ function sf2TriMap(def) {
         for (let i = 0; i < TI.count; i++) idx.push(base + TI.getX(i));
         all.union(tgeo.boundingBox);
       }
-      const soup = new TriSoup(new Float32Array(pos), new Uint32Array(idx), 'concrete');
+      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, 'concrete');
+      this._navKeyBase = 'sf2|' + (this.mirror !== false) + '|' + soupHash(sP, sI); // (v68c the baked nav's key: these exact triangles)
       if (this.mirror !== false && !d.meta.mirrored) { // (once per page: the starts' z and facing, the ladders' z)
         for (const st of d.meta.starts) { st.pos[2] = -st.pos[2]; st.yaw = Math.PI - st.yaw; }
         for (const l of d.meta.ladders || []) l[2] = -l[2];
@@ -346,6 +352,7 @@ function sf2TriMap(def) {
       return { pts: pts.length ? pts : [new THREE.Vector3(...S[0].pos)], yaw: S[0].yaw };
     },
     build(b) {
+      b.navKeyBase = this._navKeyBase; const N = window.SF2_NAV && window.SF2_NAV[this.id]; if (N) b.navCache = sf2NavDecode(N); // (v68c)
       const S = this._s2 && this._s2.meta.starts;
       if (S) for (const s of S) { const t = s.team === 0 ? 'alpha' : 'bravo'; b.spawnZone(t, s.pos[0] - 4, s.pos[2] - 4, s.pos[0] + 4, s.pos[2] + 4, s.yaw); }
       if (b.dry) return;

@@ -27,6 +27,9 @@ class App {
   constructor() {
     this.canvas = document.getElementById('game');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance', stencil: false }); setKTX2Renderer(r);
+    // v68c shader error checks read each program's log on its first draw, which waits for the driver (181 ms of the round start):
+    // on for local builds and tests (tools/check.mjs fails on a shader error), off on the published game
+    r.debug.checkShaderErrors = !/^https?:$/.test(location.protocol) || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /[?&]debug\b/.test(location.search);
     r.setPixelRatio(Math.min(devicePixelRatio, 1.5)); r.setSize(innerWidth, innerHeight);
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = THREE.SRGBColorSpace;

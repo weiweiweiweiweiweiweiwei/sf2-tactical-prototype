@@ -14,7 +14,7 @@
      On the Alpha roof the south car stops behind the "straw" crate tunnel. While a car runs, the corner pulley gears turn.
    Metres: roofs x ∈ ±[11, 26.5], z ∈ [−12.75, 12.85], floor y = 0; chasm 22 m; bridge z ∈ [−0.9, 1.8].
    ===================================================================== */
-import { CFG, DRACOLoader, GLTFLoader, THREE, clamp, lerp, mulberry32, pick } from './01_core.js';
+import { b64bytes, CFG, clamp, DRACOLoader, GLTFLoader, lerp, mulberry32, pick, THREE } from './01_core.js';
 import { MAT_PRESETS } from './03_textures.js';
 import { MAPS } from './07_maps.js';
 const SKY = {
@@ -567,7 +567,7 @@ MAPS.push({
     try {
       if (!window.SKY_GLB) await new Promise((res) => { const s = document.createElement('script'); s.src = 'assets/maps/skycity.js'; s.async = true; s.onload = res; s.onerror = res; document.head.appendChild(s); });
       if (window.SKY_GLB) {
-        const bin = Uint8Array.from(atob(window.SKY_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+        const bin = b64bytes(window.SKY_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
         D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D);
         this._glb = await L.parseAsync(bin, ''); D.dispose();
       }

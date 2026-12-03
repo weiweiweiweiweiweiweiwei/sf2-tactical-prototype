@@ -5,6 +5,20 @@ import { MAX_SLOPE } from './04_collision.js';
    level), door nodes, stair/ramp chains, largest-component pruning,
    binary-heap A* and string-pulling.
    ===================================================================== */
+// v68c baked nav for maps that sample their floors at run time (SF2 maps: 19.6 s of Desert Camp's 28 s load). tools/sf2_navbake.mjs
+// stores the finished graph; it is used only while its key matches: a hash of the collision triangles (builder.navKeyBase), the
+// nav parameters and seeds, and the source of the nav and collision code itself — change any of them and the graph is sampled
+// again at run time (the old answer), never a stale one.
+function navHash(parts) {
+  let h = 0x811c9dc5;
+  const mix = (x) => { h = Math.imul(h ^ x, 0x01000193) >>> 0; };
+  for (const v of parts) {
+    if (v && v.buffer instanceof ArrayBuffer) { const u = new Uint32Array(v.buffer, v.byteOffset, v.byteLength >> 2); for (let i = 0; i < u.length; i++) mix(u[i]); mix(v.byteLength); }
+    else { const t = String(v); for (let i = 0; i < t.length; i++) mix(t.charCodeAt(i)); mix(t.length); }
+  }
+  return h.toString(36);
+}
+const srcOf = (o) => (o ? Object.getOwnPropertyNames(o).map((k) => { const f = Object.getOwnPropertyDescriptor(o, k).value; return typeof f === 'function' ? k + f : ''; }).join('') : '');
 class NavGraph {
   constructor(col, builder, def) {
     this.col = col; this.nodes = []; this.hash = new Map(); this.cellSize = 3;
@@ -60,8 +74,36 @@ class NavGraph {
     }
   }
 
+  // v68c the key of this map's sampled graph (null: this map has no stable base to key on)
+  cacheKey(builder, def) {
+    if (!builder.navKeyBase) return null;
+    const pt = (p) => [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)];
+    const seeds = JSON.stringify({ L: def.navLevels, g: def.navGrid, s: def.navStep, c: this.climb, r: this.bodyR, B: this.bounds, z: builder.zones && builder.zones.alpha,
+      R: builder.navRegions, X: builder.navExtra.map(pt), C: builder.navChains.map((c) => [c.ladder ? 1 : 0, c.force ? 1 : 0, c.cost || 1, c.map(pt)]) });
+    return navHash([builder.navKeyBase, seeds, srcOf(NavGraph.prototype), srcOf(Object.getPrototypeOf(this.col)), srcOf(this.col.tris && Object.getPrototypeOf(this.col.tris))]);
+  }
+  // v68c the graph as typed arrays (nodes, flags, links in order) — what tools/sf2_navbake.mjs stores
+  serialize() {
+    const n = this.nodes.length, pos = new Float32Array(n * 3), flags = new Uint8Array(n), start = new Uint32Array(n + 1), to = [], cost = [];
+    this.nodes.forEach((d, i) => { pos.set([d.p.x, d.p.y, d.p.z], i * 3); flags[i] = (d.p.ladder ? 1 : 0) | (d.p.terr ? 2 : 0) | (d.ok ? 4 : 0); start[i] = to.length; for (const e of d.edges) { to.push(e.to); cost.push(e.cost); } });
+    start[n] = to.length;
+    return { key: this.key, pos, flags, start, to: new Uint32Array(to), cost: new Float32Array(cost) };
+  }
+  _fromCache({ pos, flags, start, to, cost }) {
+    for (let i = 0; i < flags.length; i++) {
+      const n = this._add(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+      if (flags[i] & 1) n.p.ladder = true; if (flags[i] & 2) n.p.terr = true; n.ok = !!(flags[i] & 4);
+      for (let k = start[i]; k < start[i + 1]; k++) n.edges.push({ to: to[k], cost: cost[k] });
+    }
+    this.valid = this.nodes.filter((n) => n.ok);
+    this.groundNodes = this.valid.filter((n) => this.rel(n.p) < 0.6);
+    this.upperNodes = this.valid.filter((n) => this.rel(n.p) > 2.5);
+  }
+
   build(builder, def) {
     if (builder.navBaked) { this._baked(builder.navBaked); return; }
+    this.key = this.cacheKey(builder, def);
+    if (this.key && builder.navCache && builder.navCache.key === this.key) { this._fromCache(builder.navCache); this.fromCache = true; return; }
     const B = def.bounds, step = def.navGrid || 2, T = this.col.terrain; // (v65v def.navGrid: SF2 maps sample every 1 m — their doorways and alleys are narrower than a 2 m grid)
     for (const lvl of def.navLevels || []) {
       for (let x = B.minX + 1; x <= B.maxX - 1; x += step) for (let z = B.minZ + 1; z <= B.maxZ - 1; z += step) {

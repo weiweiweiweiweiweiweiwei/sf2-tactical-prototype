@@ -1,4 +1,4 @@
-import { DRACOLoader, GLTFLoader, THREE, activeQuality, mulberry32 } from './01_core.js';
+import { activeQuality, b64bytes, DRACOLoader, GLTFLoader, mulberry32, THREE } from './01_core.js';
 import { MAT_PRESETS } from './03_textures.js';
 import { MAPS } from './07_maps.js';
 
@@ -513,7 +513,7 @@ MAPS.push({
       if (!RYOKAN_HAS_GLB) return;
       if (!window.RYOKAN_GLB) await new Promise((res) => { const s = document.createElement('script'); s.src = 'assets/maps/ryokan.js'; s.async = true; s.onload = res; s.onerror = res; document.head.appendChild(s); });
       if (window.RYOKAN_GLB) {
-        const bin = Uint8Array.from(atob(window.RYOKAN_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+        const bin = b64bytes(window.RYOKAN_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
         D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D);
         this._glb = await L.parseAsync(bin, ''); D.dispose();
       }

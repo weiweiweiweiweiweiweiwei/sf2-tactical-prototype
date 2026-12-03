@@ -5,7 +5,7 @@
    Gun space: forward = -Z, up = +Y, bore axis on y = 0.
    Profile coordinates (u, v): u = distance forward, v = up.
    ===================================================================== */
-import { APEX_OPTICS, DRACOLoader, GLTFLoader, mergeGeometries, RoundedBoxGeometry, SkeletonUtils, THREE, WEAPON_DATABASE } from './01_core.js';
+import { APEX_OPTICS, b64bytes, DRACOLoader, GLTFLoader, mergeGeometries, RoundedBoxGeometry, SkeletonUtils, THREE, WEAPON_DATABASE } from './01_core.js';
 import { SF2Camo, SF2Flash, SF2Rig } from './09c_sf2rig.js';
 class GunMats {
   constructor(tf) {
@@ -77,7 +77,7 @@ function gunModelReady(def) { return !!def && gunGlbIds(def).every((k) => GUN_LO
 async function parseGunGlb(id) {
   const L = parseGunGlb.L || (parseGunGlb.L = (() => { const L = new GLTFLoader(), D = new DRACOLoader(); D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D); return L; })()); // (v49 gunlib GLBs are Draco)
   const b64 = window.GUN_GLB && window.GUN_GLB[id]; if (!b64) return;
-  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, gltf = await L.parseAsync(bin, ''), parts = [], marks = {};
+  const bin = b64bytes(b64).buffer, gltf = await L.parseAsync(bin, ''), parts = [], marks = {};
   delete window.GUN_GLB[id]; // (the base64 is not needed once parsed)
   if (gltf.animations.length) { GUN_RIGS[id] = gltf; return; }
   if (id.endsWith('_sf2_ovl')) { GUN_OVL[id] = gltf; const b = gltf.scene.userData.sf2Overlay; if (b && b.base) await loadGunGlb(b.base + '_sf2_rig'); return; } // (its base rig too)

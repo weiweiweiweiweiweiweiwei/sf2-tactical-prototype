@@ -4,7 +4,7 @@
    so the grid in satellitePlan() still decides movement, cover and sight lines. Placeholders 'sat:<name>' become the
    game PBR preset of that name (sat_wall, sat_trim, … in src/03_textures.js) or one of the materials below.
    ===================================================================== */
-import { DRACOLoader, GLTFLoader, THREE, mulberry32 } from './01_core.js';
+import { b64bytes, DRACOLoader, GLTFLoader, mulberry32, THREE } from './01_core.js';
 import { MAT_PRESETS } from './03_textures.js';
 const SAT_HAS_GLB = true;
 
@@ -15,7 +15,7 @@ async function satPreload(def) {
     if (!SAT_HAS_GLB) return;
     if (!window.SAT_GLB) await new Promise((res) => { const s = document.createElement('script'); s.src = 'assets/maps/satellite.js'; s.async = true; s.onload = res; s.onerror = res; document.head.appendChild(s); });
     if (window.SAT_GLB) {
-      const bin = Uint8Array.from(atob(window.SAT_GLB), (c) => c.charCodeAt(0)).buffer, L = new GLTFLoader(), D = new DRACOLoader();
+      const bin = b64bytes(window.SAT_GLB).buffer, L = new GLTFLoader(), D = new DRACOLoader();
       D.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); L.setDRACOLoader(D);
       def._glb = await L.parseAsync(bin, ''); D.dispose();
     }

@@ -1130,6 +1130,12 @@ function calcDamage(def, part, dist, mult = 1, apex = false) {
   return base * m * mult;
 }
 
+// v68c base64 → bytes. Uint8Array.from(atob(s), fn) calls a function per character: 2.4 s for 30 MB (a whole SF2 map pack,
+// and every gun model parsed during the countdown — the start-of-round hitches). The built-in decoder takes 34 ms; the loop 130.
+function b64bytes(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const a = atob(s), u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a.charCodeAt(i); return u;
+}
 // v24: lightweight per-frame profiler (EMA + worst of the last window) → window.__stats / tools/check.mjs / FPS overlay.
 class FrameProfiler {
   constructor() { this.k = {}; }
@@ -1271,4 +1277,5 @@ function loadoutDefs(mode, loadout) {
 }
 
 
+export { b64bytes };
 export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, shotRng, sleep, weaponStats, wrapAngle };
