@@ -6,7 +6,7 @@
 //   node tools/apex_ktx2.mjs skulltown|range|thunderdome
 import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { chromium } from 'playwright';
 import { NodeIO } from '@gltf-transform/core'; import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import draco3d from 'draco3dgltf'; import { ktx2 } from 'ktx2-encoder/gltf-transform'; import { encodeToKTX2 } from 'ktx2-encoder';
+import draco3d from 'draco3dgltf'; import { ktx2 } from 'ktx2-encoder/gltf-transform'; import { encodeToKTX2 } from 'ktx2-encoder'; import { basisu } from './basisu.mjs';
 const map = process.argv[2], dir = path.join('assets/maps', 'apex-' + map, 'pack');
 // 1. read the pack: run its scripts against a stand-in APEX_PACK (same code path as the game's loader)
 const got = {}; const P = { layout(id, L) { got.id = id; got.L = L; got.buf = Buffer.alloc(L.bytes); }, chunk(id, i, b64) { Buffer.from(b64, 'base64').copy(got.buf, i * got.L.chunk); } };
@@ -37,11 +37,18 @@ const glbKTX = async (bytes) => {
 };
 const isKTX2 = (b) => b[0] === 0xab && b[1] === 0x4b && b[2] === 0x54 && b[3] === 0x58;
 // (ktx2-encoder's basis 2.5 build refuses more than ~12 Mpix per image: a 4096² lightmap stays JPEG — returns null)
-const lmKTX = async (b) => { try { return Buffer.from(await encodeToKTX2(new Uint8Array(b), { generateMipmap: true, imageDecoder, isUASTC: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 1, isSetKTX2SRGBTransferFunc: true })); } catch (e) { if (/exceed the encoder limit/.test(e.message)) return null; throw e; } };
+// v68e … so those go through the encoder's own command-line tool (tools/basisu.mjs, no size limit), same settings; null if it is missing
+const lmBasisu = async (b, k) => {
+  const dir = path.resolve('tools/out/lm'); fs.mkdirSync(dir, { recursive: true });
+  const src = `${map}_${k}.jpg`, dst = `${map}_${k}.ktx2`; fs.writeFileSync(path.join(dir, src), b); fs.rmSync(path.join(dir, dst), { force: true });
+  try { await basisu(['-uastc', '-uastc_level', '2', '-uastc_rdo_l', '1', '-mipmap', '-srgb', '-ktx2', '-file', src, '-output_file', dst], dir); } catch (e) { console.log('basisu:', e.message); return null; }
+  return fs.existsSync(path.join(dir, dst)) ? fs.readFileSync(path.join(dir, dst)) : null;
+};
+const lmKTX = async (b, k) => { try { return Buffer.from(await encodeToKTX2(new Uint8Array(b), { generateMipmap: true, imageDecoder, isUASTC: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 1, isSetKTX2SRGBTransferFunc: true })); } catch (e) { if (/exceed the encoder limit/.test(e.message)) return lmBasisu(b, k); throw e; } };
 const out = {}, log = [];
 for (const [k, b] of Object.entries(parts)) {
   if ((k === 'glb' || k === 'door') && !b.includes(Buffer.from('image/ktx2'))) { const r = await glbKTX(b); out[k] = r.out; log.push(`${k} ${(b.length / 1e6).toFixed(1)} → ${(r.out.length / 1e6).toFixed(1)} MB (${r.left} images left)`); }
-  else if (/^lm_/.test(k) && !isKTX2(b)) { const e = await lmKTX(b); if (!e) { out[k] = b; log.push(`${k} kept as JPEG (over the encoder's 12 Mpix limit)`); continue; } out[k] = e; log.push(`${k} ${(b.length / 1e6).toFixed(1)} → ${(e.length / 1e6).toFixed(1)} MB`); }
+  else if (/^lm_/.test(k) && !isKTX2(b)) { const e = await lmKTX(b, k); if (!e) { out[k] = b; log.push(`${k} kept as JPEG (over the encoder's 12 Mpix limit and no tools/out/basisu)`); continue; } out[k] = e; log.push(`${k} ${(b.length / 1e6).toFixed(1)} → ${(e.length / 1e6).toFixed(1)} MB`); }
   else out[k] = b;
 }
 await browser.close();

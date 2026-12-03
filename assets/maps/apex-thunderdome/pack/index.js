@@ -1,2 +1,2 @@
 /* apex_thunderdome: built by tools/pack-apex-js.mjs, textures KTX2 by tools/apex_ktx2.mjs */
-APEX_PACK.layout("apex_thunderdome", {"bytes":26219112,"chunk":15728640,"chunks":2,"parts":{"glb":[0,20219440],"collision":[20219440,2413270],"manifest":[22632712,21216],"lm_inner":[22653928,2024379],"lm_outer":[24678312,1034167],"door":[25712480,178800],"nav":[25891280,326052],"navMeta":[26217336,1772]}});
+APEX_PACK.layout("apex_thunderdome", {"bytes":32497024,"chunk":15728640,"chunks":3,"parts":{"glb":[0,20219440],"collision":[20219440,2413270],"manifest":[22632712,21216],"lm_inner":[22653928,8302291],"lm_outer":[30956224,1034167],"door":[31990392,178800],"nav":[32169192,326052],"navMeta":[32495248,1772]}});
