@@ -1,4 +1,4 @@
-import { DRACOLoader, GLTFLoader, KTX2Loader } from './01_core.js';
+import { DRACOLoader, GLTFLoader, KTX2Loader, THREE } from './01_core.js';
 // Both Apex maps ship as script chunks (tools/pack-apex-js.mjs): a double-clicked index.html (file://) blocks fetch, not
 // <script>. pack/index.js gives the bundle layout, each chunk decodes straight into one buffer, the parts come back as ArrayBuffers.
 const APEX_PACK = window.APEX_PACK = {
@@ -44,4 +44,34 @@ async function apexGLTF(buf) {
   try { return await L.parseAsync(buf, ''); } finally { D.dispose(); }
 }
 
-export { apexGLTF, apexPack, setKTX2Renderer, sharedRenderer, ktx2Texture };
+// v68o the texture arrays of the detailed maps' atlases (SF2 07x since v68n, Apex 07w): KTX2 colour maps (BC7 on a desktop) of one
+// size, format, colour space and mip count stacked as the layers of one CompressedArrayTexture — still compressed, their own mipmaps,
+// a tiling uv still tiles — each array at most 96 MB (D3D11 promises 128 MB a resource on any GPU). Uploaded at once, then its JS copy
+// is dropped (the sources keep theirs).
+const TEX_ARR_BYTES = 96e6;
+function texArrayOk(t) {
+  return !!t && t.isCompressedTexture && !t.isCompressedArrayTexture && !!t.mipmaps && t.mipmaps.length > 0 && t.mipmaps.every((q) => q && q.data && q.data.byteLength) && (t.channel || 0) === 0
+    && t.wrapS === THREE.RepeatWrapping && t.wrapT === THREE.RepeatWrapping && !t.offset.x && !t.offset.y && t.repeat.x === 1 && t.repeat.y === 1 && !t.rotation;
+}
+// texs: textures that passed texArrayOk → { layer: texture uuid → { chunk, layer }, arrs } (one whose mip sizes differ from its chunk's: left out)
+function texArrays(R, texs) {
+  const gl = R.getContext(), maxL = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS), layer = new Map(), chunks = [], open = new Map();
+  for (const t of texs) {
+    if (layer.has(t.uuid)) continue;
+    const mm = t.mipmaps, bytes = mm.reduce((a, q) => a + q.data.byteLength, 0), k = [mm[0].width, mm[0].height, t.format, t.type, t.colorSpace, mm.length, t.anisotropy, t.minFilter, t.magFilter].join('|'); // (filtering too: the look of each map kept)
+    let ch = open.get(k);
+    if (ch && ch.tex[0].mipmaps.some((q, i) => q.data.byteLength !== mm[i].data.byteLength)) continue;
+    if (!ch || ch.bytes + bytes > TEX_ARR_BYTES || ch.tex.length >= maxL) { ch = { i: chunks.length, tex: [], bytes: 0 }; chunks.push(ch); open.set(k, ch); }
+    layer.set(t.uuid, { chunk: ch.i, layer: ch.tex.length }); ch.tex.push(t); ch.bytes += bytes;
+  }
+  const arrs = chunks.map((ch) => {
+    const t0 = ch.tex[0], n = ch.tex.length;
+    const mips = t0.mipmaps.map((q, i) => { const L = q.data.byteLength, d = new Uint8Array(L * n); ch.tex.forEach((t, j) => { const s = t.mipmaps[i].data; d.set(new Uint8Array(s.buffer, s.byteOffset, L), j * L); }); return { data: d, width: q.width, height: q.height }; });
+    const a = new THREE.CompressedArrayTexture(mips, mips[0].width, mips[0].height, n, t0.format, t0.type);
+    a.colorSpace = t0.colorSpace; a.wrapS = a.wrapT = THREE.RepeatWrapping; a.minFilter = t0.minFilter; a.magFilter = t0.magFilter; a.anisotropy = t0.anisotropy; a.generateMipmaps = false; a.needsUpdate = true;
+    R.initTexture(a); for (const q of a.mipmaps) q.data = null; return a; // (on the GPU now: its JS copy dropped — nothing uploads it again)
+  });
+  return { layer, arrs };
+}
+
+export { apexGLTF, apexPack, setKTX2Renderer, sharedRenderer, ktx2Texture, texArrayOk, texArrays };

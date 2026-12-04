@@ -16796,6 +16796,52 @@ async function apexGLTF(buf) {
   }
 }
 __name(apexGLTF, "apexGLTF");
+var TEX_ARR_BYTES = 96e6;
+function texArrayOk(t) {
+  return !!t && t.isCompressedTexture && !t.isCompressedArrayTexture && !!t.mipmaps && t.mipmaps.length > 0 && t.mipmaps.every((q) => q && q.data && q.data.byteLength) && (t.channel || 0) === 0 && t.wrapS === THREE.RepeatWrapping && t.wrapT === THREE.RepeatWrapping && !t.offset.x && !t.offset.y && t.repeat.x === 1 && t.repeat.y === 1 && !t.rotation;
+}
+__name(texArrayOk, "texArrayOk");
+function texArrays(R, texs) {
+  const gl = R.getContext(), maxL = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS), layer = /* @__PURE__ */ new Map(), chunks = [], open = /* @__PURE__ */ new Map();
+  for (const t of texs) {
+    if (layer.has(t.uuid)) continue;
+    const mm = t.mipmaps, bytes = mm.reduce((a, q) => a + q.data.byteLength, 0), k = [mm[0].width, mm[0].height, t.format, t.type, t.colorSpace, mm.length, t.anisotropy, t.minFilter, t.magFilter].join("|");
+    let ch = open.get(k);
+    if (ch && ch.tex[0].mipmaps.some((q, i) => q.data.byteLength !== mm[i].data.byteLength)) continue;
+    if (!ch || ch.bytes + bytes > TEX_ARR_BYTES || ch.tex.length >= maxL) {
+      ch = { i: chunks.length, tex: [], bytes: 0 };
+      chunks.push(ch);
+      open.set(k, ch);
+    }
+    layer.set(t.uuid, { chunk: ch.i, layer: ch.tex.length });
+    ch.tex.push(t);
+    ch.bytes += bytes;
+  }
+  const arrs = chunks.map((ch) => {
+    const t0 = ch.tex[0], n = ch.tex.length;
+    const mips = t0.mipmaps.map((q, i) => {
+      const L = q.data.byteLength, d = new Uint8Array(L * n);
+      ch.tex.forEach((t, j) => {
+        const s = t.mipmaps[i].data;
+        d.set(new Uint8Array(s.buffer, s.byteOffset, L), j * L);
+      });
+      return { data: d, width: q.width, height: q.height };
+    });
+    const a = new THREE.CompressedArrayTexture(mips, mips[0].width, mips[0].height, n, t0.format, t0.type);
+    a.colorSpace = t0.colorSpace;
+    a.wrapS = a.wrapT = THREE.RepeatWrapping;
+    a.minFilter = t0.minFilter;
+    a.magFilter = t0.magFilter;
+    a.anisotropy = t0.anisotropy;
+    a.generateMipmaps = false;
+    a.needsUpdate = true;
+    R.initTexture(a);
+    for (const q of a.mipmaps) q.data = null;
+    return a;
+  });
+  return { layer, arrs };
+}
+__name(texArrays, "texArrays");
 
 // src/07v_apex_full.js
 var ApexDoors = class {
@@ -17098,6 +17144,7 @@ function apexZfixLoad(id, dir) {
   });
 }
 __name(apexZfixLoad, "apexZfixLoad");
+var APEX_HIDE = /thunderdome_fence|arena_start_barrier/i;
 function skullWorldMaterial(src, lm, scale) {
   const m = new THREE.MeshLambertMaterial({
     map: src.map,
@@ -17109,9 +17156,19 @@ function skullWorldMaterial(src, lm, scale) {
     transparent: false,
     name: src.name
   });
-  if (/thunderdome_fence|arena_start_barrier/i.test(src.name)) m.visible = false;
+  if (APEX_HIDE.test(src.name)) m.visible = false;
   if (APEX_FRONT.test(src.name)) apexFront(m);
+  skullWorldHook(m);
+  return m;
+}
+__name(skullWorldMaterial, "skullWorldMaterial");
+function skullWorldHook(m, arr = null) {
   m.onBeforeCompile = (sh) => {
+    if (arr) {
+      sh.uniforms.apexArr = { value: arr };
+      sh.vertexShader = APEX_AT_V + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n	vAtUv = atUv;");
+      sh.fragmentShader = APEX_AT_F + sh.fragmentShader.replace("#include <map_fragment>", APEX_AT_MAP);
+    }
     sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_maps>", `
       float sunVis = 1.0;
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -17124,10 +17181,142 @@ function skullWorldMaterial(src, lm, scale) {
         irradiance = ( lightMapTexel.rgb + vec3( 0.07, 0.078, 0.09 ) ) * lightMapIntensity * mix( 1.0, 0.4 + 0.6 * sunVis, sunK ); // + a little sky: shade and rooms never go black
       #endif`).replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n      reflectedLight.directDiffuse = vec3( 0.0 );");
   };
-  m.customProgramCacheKey = () => "skullWorld";
-  return m;
+  m.customProgramCacheKey = () => arr ? "skullWorldA" : "skullWorld";
 }
-__name(skullWorldMaterial, "skullWorldMaterial");
+__name(skullWorldHook, "skullWorldHook");
+var APEX_AT_V = "attribute vec3 atUv;\nvarying vec3 vAtUv;\n";
+var APEX_AT_F = "uniform sampler2DArray apexArr;\nvarying vec3 vAtUv;\n";
+var APEX_AT_MAP = "diffuseColor *= texture( apexArr, vAtUv );";
+var apexWorldOk = /* @__PURE__ */ __name((o, src) => !Array.isArray(o.material) && !!src && !APEX_HIDE.test(src.name) && texArrayOk(src.map) && apexGeoOk(o.geometry) && !!o.geometry.attributes.uv1, "apexWorldOk");
+var apexGeoOk = /* @__PURE__ */ __name((g, noUv = false) => !!g.attributes.position && !!g.attributes.normal && (noUv || !!g.attributes.uv) && !(g.morphAttributes && g.morphAttributes.position) && g.groups.length <= 1 && g.drawRange.start === 0 && g.drawRange.count === Infinity, "apexGeoOk");
+var APEX_NOMAP = { chunk: -1, layer: 0 };
+var apexPropOk = /* @__PURE__ */ __name((m, g) => !Array.isArray(m) && !!m && m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial && (!m.map || texArrayOk(m.map)) && m.visible && !m.transparent && m.opacity === 1 && !m.vertexColors && !m.flatShading && !m.wireframe && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.aoMap && !m.emissiveMap && !m.alphaMap && !m.lightMap && !m.bumpMap && !m.displacementMap && !m.alphaHash && m.blending === THREE.NormalBlending && m.depthWrite && m.depthTest && m.colorWrite && !m.clippingPlanes && apexGeoOk(g, !m.map), "apexPropOk");
+function apexWorldMerge(list) {
+  let nv = 0, ni = 0;
+  for (const { o } of list) {
+    const g = o.geometry;
+    nv += g.attributes.position.count;
+    ni += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 3), U1 = new Float32Array(nv * 2), C = new Float32Array(nv * 3), I = new Uint32Array(ni);
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  let vo = 0, io = 0;
+  for (const { o, src, at } of list) {
+    const g = o.geometry, gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv, g1 = g.attributes.uv1, n = gp.count, M = o.matrixWorld, flip = M.determinant() < 0, c = src.color;
+    nm.getNormalMatrix(M);
+    for (let i = 0; i < n; i++) {
+      const j = vo + i;
+      v.fromBufferAttribute(gp, i).applyMatrix4(M);
+      P[j * 3] = v.x;
+      P[j * 3 + 1] = v.y;
+      P[j * 3 + 2] = v.z;
+      v.fromBufferAttribute(gn, i).applyMatrix3(nm).normalize();
+      N[j * 3] = v.x;
+      N[j * 3 + 1] = v.y;
+      N[j * 3 + 2] = v.z;
+      U[j * 3] = gu.getX(i);
+      U[j * 3 + 1] = gu.getY(i);
+      U[j * 3 + 2] = at.layer;
+      U1[j * 2] = g1.getX(i);
+      U1[j * 2 + 1] = g1.getY(i);
+      C[j * 3] = c.r;
+      C[j * 3 + 1] = c.g;
+      C[j * 3 + 2] = c.b;
+    }
+    const gi = g.index, cnt = gi ? gi.count : n, ix = /* @__PURE__ */ __name((k) => vo + (gi ? gi.getX(k) : k), "ix");
+    for (let k = 0; k + 2 < cnt; k += 3) {
+      I[io++] = ix(k);
+      I[io++] = ix(flip ? k + 2 : k + 1);
+      I[io++] = ix(flip ? k + 1 : k + 2);
+    }
+    vo += n;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(N, 3));
+  geo.setAttribute("atUv", new THREE.BufferAttribute(U, 3));
+  geo.setAttribute("uv1", new THREE.BufferAttribute(U1, 2));
+  geo.setAttribute("color", new THREE.BufferAttribute(C, 3));
+  geo.setIndex(new THREE.BufferAttribute(I, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+__name(apexWorldMerge, "apexWorldMerge");
+function apexPropGeo(g, m, at) {
+  const gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv, n = gp.count, c = m.color;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = at.chunk < 0 ? null : new Float32Array(n * 3), C = new Float32Array(n * 3), RM = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    P[i * 3] = gp.getX(i);
+    P[i * 3 + 1] = gp.getY(i);
+    P[i * 3 + 2] = gp.getZ(i);
+    N[i * 3] = gn.getX(i);
+    N[i * 3 + 1] = gn.getY(i);
+    N[i * 3 + 2] = gn.getZ(i);
+    if (U) {
+      U[i * 3] = gu.getX(i);
+      U[i * 3 + 1] = gu.getY(i);
+      U[i * 3 + 2] = at.layer;
+    }
+    C[i * 3] = c.r;
+    C[i * 3 + 1] = c.g;
+    C[i * 3 + 2] = c.b;
+    RM[i * 2] = m.roughness;
+    RM[i * 2 + 1] = m.metalness;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(N, 3));
+  if (U) out.setAttribute("atUv", new THREE.BufferAttribute(U, 3));
+  out.setAttribute("color", new THREE.BufferAttribute(C, 3));
+  out.setAttribute("atRM", new THREE.BufferAttribute(RM, 2));
+  const I = new Uint32Array(g.index ? g.index.count : n);
+  if (g.index) for (let k = 0; k < I.length; k++) I[k] = g.index.getX(k);
+  else for (let k = 0; k < n; k++) I[k] = k;
+  out.setIndex(new THREE.BufferAttribute(I, 1));
+  return out;
+}
+__name(apexPropGeo, "apexPropGeo");
+function apexPropMat(arr, m) {
+  const mt = new THREE.MeshStandardMaterial({ vertexColors: true, side: m.side, alphaTest: m.alphaTest, envMapIntensity: m.envMapIntensity, emissive: m.emissive, emissiveIntensity: m.emissiveIntensity, fog: m.fog, roughness: 1, metalness: 0 });
+  if (m.polygonOffset) {
+    mt.polygonOffset = true;
+    mt.polygonOffsetFactor = m.polygonOffsetFactor;
+    mt.polygonOffsetUnits = m.polygonOffsetUnits;
+  }
+  mt.onBeforeCompile = (sh) => {
+    if (arr) sh.uniforms.apexArr = { value: arr };
+    sh.vertexShader = (arr ? APEX_AT_V : "") + "attribute vec2 atRM;\nvarying vec2 vAtRM;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n	" + (arr ? "vAtUv = atUv; " : "") + "vAtRM = atRM;");
+    sh.fragmentShader = (arr ? APEX_AT_F : "") + "varying vec2 vAtRM;\n" + sh.fragmentShader.replace("#include <map_fragment>", arr ? APEX_AT_MAP : "").replace("#include <roughnessmap_fragment>", "float roughnessFactor = vAtRM.x;").replace("#include <metalnessmap_fragment>", "float metalnessFactor = vAtRM.y;");
+  };
+  mt.customProgramCacheKey = () => arr ? "apexAtP" : "apexAtPn";
+  return mt;
+}
+__name(apexPropMat, "apexPropMat");
+var _apFr = new THREE.Frustum();
+var _apPM = new THREE.Matrix4();
+var ApexBatched = class extends THREE.BatchedMesh {
+  static {
+    __name(this, "ApexBatched");
+  }
+  constructor(...a) {
+    super(...a);
+    this.recs = [];
+    this.frustumCulled = false;
+    this.perObjectFrustumCulled = false;
+    this.sortObjects = false;
+  }
+  onBeforeRender(r, scene, cam, geo, mat, grp) {
+    _apFr.setFromProjectionMatrix(_apPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), r.coordinateSystem);
+    for (const q of this.recs) {
+      const v = q.dv && _apFr.intersectsSphere(q.sphere);
+      if (v !== q.on) {
+        q.on = v;
+        for (const id of q.ids) this.setVisibleAt(id, v);
+      }
+    }
+    super.onBeforeRender(r, scene, cam, geo, mat, grp);
+  }
+};
 var TriGround = class {
   static {
     __name(this, "TriGround");
@@ -17156,7 +17345,7 @@ var SkullStreaming = class {
   static {
     __name(this, "SkullStreaming");
   }
-  constructor(b, tris, meshes) {
+  constructor(b, tris, meshes, recs = []) {
     const M = new THREE.Matrix4();
     for (const m of meshes) {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
@@ -17165,6 +17354,7 @@ var SkullStreaming = class {
     }
     this.b = b;
     this.meshes = meshes;
+    this.recs = recs;
     this.cullT = 0;
   }
   tick() {
@@ -17176,6 +17366,7 @@ var SkullStreaming = class {
     this.cullT = 0.25;
     const p = this.b.game.camera.position;
     for (const m of this.meshes) m.visible = m.boundingSphere.center.distanceTo(p) - m.boundingSphere.radius < m.userData.far;
+    for (const q of this.recs) q.dv = q.sphere.center.distanceTo(p) - q.sphere.radius < q.far;
   }
   interact() {
     return false;
@@ -17281,7 +17472,7 @@ function apexTriMap(def) {
       }
       gltf.scene.updateMatrixWorld(true);
       const batches = /* @__PURE__ */ new Map(), igpu = gpuIntegrated(), worldMats = /* @__PURE__ */ new Map(), scale = Math.PI * 1, sunLm = manifest.lightmaps.inner.max * 0.8;
-      const meshes = [];
+      const meshes = [], wents = [];
       let objects = 0;
       const front = /* @__PURE__ */ new Map(), zfix = this._tri.zfix || /* @__PURE__ */ new Set();
       const fronted = /* @__PURE__ */ __name((m) => {
@@ -17294,6 +17485,10 @@ function apexTriMap(def) {
         if (APEX_ARENA_SHELL.test(o.name) || APEX_ARENA_SHELL.test(o.parent?.name || "") || /cubemap|ascent_test_colors/i.test((Array.isArray(o.material) ? o.material[0] : o.material).name)) return;
         if (/^World_(inner|outer)/.test(o.name) || /^World_(inner|outer)/.test(o.parent?.name || "")) {
           const part = /inner/.test(o.name + (o.parent?.name || "")) ? "inner" : "outer", L2 = lm[part], max = manifest.lightmaps[part].max;
+          if (this.atlas !== false && apexWorldOk(o, o.material)) {
+            wents.push({ o, src: o.material, part });
+            return;
+          }
           const conv = /* @__PURE__ */ __name((m) => {
             const k = m.uuid + part;
             if (!worldMats.has(k)) worldMats.set(k, skullWorldMaterial(m, L2, max * scale));
@@ -17327,15 +17522,73 @@ function apexTriMap(def) {
         batches.get(key).matrices.push(o.matrixWorld.clone());
         batches.get(key).light.push(o.userData.lm ?? o.parent?.userData.lm ?? -1);
       });
+      const R = sharedRenderer();
+      let A = null;
+      if (this.atlas !== false && R) {
+        if (this._tri.atlas === void 0) try {
+          const texs = wents.map((e) => e.src.map);
+          for (const bt of batches.values()) if (apexPropOk(bt.mat, bt.geo) && bt.mat.map) texs.push(bt.mat.map);
+          this._tri.atlas = texArrays(R, texs);
+        } catch (e) {
+          console.warn("apex atlas", e);
+          this._tri.atlas = null;
+        }
+        A = this._tri.atlas;
+      }
+      const wgroups = /* @__PURE__ */ new Map();
+      for (const e of wents) {
+        e.at = A && A.layer.get(e.src.map.uuid);
+        const part = e.part, scale2 = manifest.lightmaps[part].max * Math.PI * 1;
+        if (!e.at) {
+          const k2 = e.src.uuid + part;
+          if (!worldMats.has(k2)) worldMats.set(k2, skullWorldMaterial(e.src, lm[part], scale2));
+          const mesh = new THREE.Mesh(e.o.geometry, worldMats.get(k2));
+          mesh.matrixAutoUpdate = false;
+          mesh.matrix.copy(e.o.matrixWorld);
+          mesh.matrixWorldNeedsUpdate = true;
+          mesh.receiveShadow = true;
+          mesh.castShadow = false;
+          b.scene.add(mesh);
+          continue;
+        }
+        const at = e.src.alphaTest || (e.src.transparent ? 0.35 : 0), fr = APEX_FRONT.test(e.src.name), k = [e.at.chunk, at, fr, part].join("|");
+        if (!wgroups.has(k)) wgroups.set(k, { at, fr, part, scale: scale2, list: [] });
+        wgroups.get(k).list.push(e);
+      }
+      for (const g of wgroups.values()) {
+        const mt = new THREE.MeshLambertMaterial({ vertexColors: true, lightMap: lm[g.part], lightMapIntensity: g.scale, side: THREE.DoubleSide, alphaTest: g.at });
+        mt.name = "apex world " + g.list[0].at.chunk + (g.at ? " cut" : "") + (g.fr ? " front" : "") + " " + g.part;
+        if (g.fr) apexFront(mt);
+        skullWorldHook(mt, A.arrs[g.list[0].at.chunk]);
+        const mesh = new THREE.Mesh(apexWorldMerge(g.list), mt);
+        mesh.name = mt.name + " ×" + g.list.length;
+        mesh.matrixAutoUpdate = false;
+        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        b.scene.add(mesh);
+      }
+      const pgroups = /* @__PURE__ */ new Map(), recs = [], why = {}, c = new THREE.Color(), lk = /* @__PURE__ */ __name((v) => v < 0 ? 1 : clamp(v / (sunLm * 0.5), 0.5, 1), "lk");
       for (const batch of batches.values()) {
+        const m = batch.mat, at = A && apexPropOk(m, batch.geo) && (m.map ? A.layer.get(m.map.uuid) : APEX_NOMAP);
+        if (at) {
+          const k = [at.chunk, m.alphaTest, m.side, m.polygonOffset ? m.polygonOffsetFactor + "/" + m.polygonOffsetUnits : "-", m.envMapIntensity, m.emissive.getHexString() + "*" + m.emissiveIntensity, m.fog].join("|");
+          if (!pgroups.has(k)) pgroups.set(k, { m, at, list: [] });
+          batch.at = at;
+          pgroups.get(k).list.push(batch);
+          continue;
+        }
+        if (A) {
+          const m0 = [].concat(m)[0], w = Array.isArray(m) ? "multi" : !m0.isMeshStandardMaterial ? m0.type : !m0.map ? "nomap" : !texArrayOk(m0.map) ? "tex" : !apexPropOk(m0, batch.geo) ? m0.transparent ? "transparent" : "mat" : "layer";
+          why[w] = (why[w] || 0) + 1;
+        }
         const mesh = new THREE.InstancedMesh(batch.geo, batch.mat, batch.matrices.length);
-        batch.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+        batch.matrices.forEach((m2, i) => mesh.setMatrixAt(i, m2));
         mesh.computeBoundingSphere();
         {
-          const c = new THREE.Color();
+          const c2 = new THREE.Color();
           batch.light.forEach((v, i) => {
             const k = v < 0 ? 1 : clamp(v / (sunLm * 0.5), 0.5, 1);
-            mesh.setColorAt(i, c.setScalar(k));
+            mesh.setColorAt(i, c2.setScalar(k));
           });
         }
         mesh.castShadow = false;
@@ -17343,9 +17596,47 @@ function apexTriMap(def) {
         b.scene.add(mesh);
         meshes.push(mesh);
       }
+      const sph = new THREE.Sphere();
+      for (const g of pgroups.values()) {
+        const pairs = /* @__PURE__ */ new Map();
+        let nv = 0, ni = 0, nInst = 0;
+        for (const bt of g.list) {
+          const pk = bt.geo.uuid + "|" + bt.mat.uuid;
+          if (!pairs.has(pk)) {
+            pairs.set(pk, bt);
+            nv += bt.geo.attributes.position.count;
+            ni += bt.geo.index ? bt.geo.index.count : bt.geo.attributes.position.count;
+          }
+          nInst += bt.matrices.length;
+        }
+        const mt = apexPropMat(g.at.chunk < 0 ? null : A.arrs[g.at.chunk], g.m);
+        mt.name = "apex props " + g.at.chunk + (g.m.alphaTest ? " cut" : "") + (g.m.polygonOffset ? " front" : "");
+        const bm = new ApexBatched(nInst, nv, ni, mt), gid = /* @__PURE__ */ new Map();
+        bm.name = mt.name + " ×" + g.list.length;
+        for (const [pk, bt] of pairs) {
+          const cg = apexPropGeo(bt.geo, bt.mat, bt.at);
+          gid.set(pk, bm.addGeometry(cg));
+          cg.dispose();
+        }
+        for (const bt of g.list) {
+          const id0 = gid.get(bt.geo.uuid + "|" + bt.mat.uuid), gs = bt.geo.boundingSphere, q = { sphere: new THREE.Sphere().makeEmpty(), far: clamp(gs.radius * bt.matrices[0].getMaxScaleOnAxis() * 28, 38, 150), ids: [], dv: true, on: true };
+          bt.matrices.forEach((M, i) => {
+            const id = bm.addInstance(id0);
+            bm.setMatrixAt(id, M);
+            bm.setColorAt(id, c.setScalar(lk(bt.light[i])));
+            q.ids.push(id);
+            q.sphere.union(sph.copy(gs).applyMatrix4(M));
+          });
+          bm.recs.push(q);
+          recs.push(q);
+        }
+        bm.castShadow = false;
+        bm.receiveShadow = true;
+        b.scene.add(bm);
+      }
       const doors = new ApexDoors(b, manifest.doors, this._tri.door);
-      b.mechs.push(doors, new SkullStreaming(b, soup, meshes));
-      window.__triMap = { objects, drawGroups: batches.size, doors: doors.doors.length, triangles: soup.n, manifest };
+      b.mechs.push(doors, new SkullStreaming(b, soup, meshes, recs));
+      window.__triMap = { objects, drawGroups: batches.size, doors: doors.doors.length, triangles: soup.n, manifest, atlas: A && { arrays: A.arrs.length, layers: A.layer.size, world: wgroups.size, props: pgroups.size, left: meshes.length, why } };
       LT["visuals + doors"] = Math.round(performance.now() - t1);
     }
   }, def);
@@ -17760,8 +18051,7 @@ __name(sf2Merge, "sf2Merge");
 var SF2_ARR_BYTES = 96e6;
 var SF2_LM_G = 8;
 function sf2AtOk(mt) {
-  const t = mt && mt.map;
-  return !!t && t.isCompressedTexture && !t.isCompressedArrayTexture && !!t.mipmaps && t.mipmaps.length > 0 && t.mipmaps.every((q) => q && q.data && q.data.byteLength) && (t.channel || 0) === 0 && t.wrapS === THREE.RepeatWrapping && t.wrapT === THREE.RepeatWrapping && !t.offset.x && !t.offset.y && t.repeat.x === 1 && t.repeat.y === 1 && !t.rotation && !mt.transparent && mt.opacity === 1 && !mt.alphaMap && !mt.aoMap && !mt.emissiveMap && !mt.alphaHash && !mt.polygonOffset && mt.depthWrite && mt.depthTest && mt.blending === THREE.NormalBlending && !(mt.emissive && mt.emissive.getHex()) && mt.side === THREE.DoubleSide;
+  return !!mt && texArrayOk(mt.map) && !mt.transparent && mt.opacity === 1 && !mt.alphaMap && !mt.aoMap && !mt.emissiveMap && !mt.alphaHash && !mt.polygonOffset && mt.depthWrite && mt.depthTest && mt.blending === THREE.NormalBlending && !(mt.emissive && mt.emissive.getHex()) && mt.side === THREE.DoubleSide;
 }
 __name(sf2AtOk, "sf2AtOk");
 var sf2Blit = null;
@@ -17840,46 +18130,9 @@ function sf2Skyline(items, w, hMax) {
 }
 __name(sf2Skyline, "sf2Skyline");
 function sf2AtlasBuild(R, ents, sheets) {
-  const gl = R.getContext(), maxL = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS), maxT = R.capabilities.maxTextureSize;
-  const layer = /* @__PURE__ */ new Map(), chunks = [], open = /* @__PURE__ */ new Map();
-  for (const { m } of ents) {
-    const mt = m.material, t = mt && mt.map;
-    if (!t || layer.has(t.uuid) || !sf2AtOk(mt)) continue;
-    const mm = t.mipmaps, bytes = mm.reduce((a, q) => a + q.data.byteLength, 0), k = [mm[0].width, mm[0].height, t.format, t.type, t.colorSpace, mm.length].join("|");
-    let ch = open.get(k);
-    if (ch && ch.tex[0].mipmaps.some((q, i) => q.data.byteLength !== mm[i].data.byteLength)) continue;
-    if (!ch || ch.bytes + bytes > SF2_ARR_BYTES || ch.tex.length >= maxL) {
-      ch = { i: chunks.length, tex: [], bytes: 0 };
-      chunks.push(ch);
-      open.set(k, ch);
-    }
-    layer.set(t.uuid, { chunk: ch.i, layer: ch.tex.length });
-    ch.tex.push(t);
-    ch.bytes += bytes;
-  }
+  const maxT = R.capabilities.maxTextureSize;
+  const { layer, arrs } = texArrays(R, ents.filter((e) => sf2AtOk(e.m.material)).map((e) => e.m.material.map));
   if (!layer.size) return null;
-  const arrs = chunks.map((ch) => {
-    const t0 = ch.tex[0], n = ch.tex.length;
-    const mips = t0.mipmaps.map((q, i) => {
-      const L = q.data.byteLength, d = new Uint8Array(L * n);
-      ch.tex.forEach((t, j) => {
-        const s = t.mipmaps[i].data;
-        d.set(new Uint8Array(s.buffer, s.byteOffset, L), j * L);
-      });
-      return { data: d, width: q.width, height: q.height };
-    });
-    const a = new THREE.CompressedArrayTexture(mips, mips[0].width, mips[0].height, n, t0.format, t0.type);
-    a.colorSpace = t0.colorSpace;
-    a.wrapS = a.wrapT = THREE.RepeatWrapping;
-    a.minFilter = t0.minFilter;
-    a.magFilter = t0.magFilter;
-    a.anisotropy = 4;
-    a.generateMipmaps = false;
-    a.needsUpdate = true;
-    R.initTexture(a);
-    for (const q of a.mipmaps) q.data = null;
-    return a;
-  });
   const pairs = /* @__PURE__ */ new Map();
   for (const { L } of ents) if (L.tex && sheets[L.tex] && !pairs.has(L.tex + "|" + L.max)) pairs.set(L.tex + "|" + L.max, { tn: sheets[L.tex], tm: sheets[L.max] || SF2_WHITE });
   const G = SF2_LM_G, al = /* @__PURE__ */ __name((q) => Math.ceil(q / 16) * 16, "al"), list = [...pairs].map(([k, p]) => ({ k, ...p, w: p.tn.image.width, h: p.tn.image.height })).sort((a, b) => b.h - a.h || b.w - a.w);
@@ -29705,6 +29958,7 @@ var Match = class _Match {
     for (const b of this.bots) if (b.tag) b.tag.material.map.dispose();
     const texs = /* @__PURE__ */ new Set();
     this.scene.traverse((o) => {
+      if (o.isBatchedMesh) o.dispose();
       if (o.geometry && !o.userData.keepGeo) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) {

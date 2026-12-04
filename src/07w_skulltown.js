@@ -1,7 +1,7 @@
 import { CANNON, THREE, clamp, gpuIntegrated } from './01_core.js';
 import { TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
-import { apexGLTF, apexPack, ktx2Texture } from './07u_apex.js';
+import { apexGLTF, apexPack, ktx2Texture, sharedRenderer, texArrayOk, texArrays } from './07u_apex.js';
 import { ApexDoors, apexBakedSpawns, apexNav } from './07v_apex_full.js';
 // v60 Skull Town (Apex Arenas / TDM, mp_rr_freedm_skulltown) rebuilt from the user's own install: the BSP world and 24k static
 // props at their original transforms (tools/blender/skulltown_build.py), lighting baked in Cycles into two lightmaps — the play
@@ -52,12 +52,19 @@ function apexZfixLoad(id, dir) {
   return new Promise((res) => { const s = document.createElement('script'); s.src = dir + 'zfix.js'; s.onload = () => res(get()); s.onerror = () => res(null); document.head.appendChild(s); });
 }
 
+const APEX_HIDE = /thunderdome_fence|arena_start_barrier/i; // the Arenas hex fence and start barriers (the sky shows instead)
 function skullWorldMaterial(src, lm, scale) {
   const m = new THREE.MeshLambertMaterial({ map: src.map, color: src.color, lightMap: lm, lightMapIntensity: scale, side: THREE.DoubleSide,
     alphaTest: src.alphaTest || (src.transparent ? 0.35 : 0), transparent: false, name: src.name });
-  if (/thunderdome_fence|arena_start_barrier/i.test(src.name)) m.visible = false; // the Arenas hex fence and start barriers (the sky shows instead)
+  if (APEX_HIDE.test(src.name)) m.visible = false;
   if (APEX_FRONT.test(src.name)) apexFront(m);
+  skullWorldHook(m);
+  return m;
+}
+// arr (v68o the atlas): the colour from a CompressedArrayTexture layer (atUv = uv + layer) in place of map
+function skullWorldHook(m, arr = null) {
   m.onBeforeCompile = (sh) => {
+    if (arr) { sh.uniforms.apexArr = { value: arr }; sh.vertexShader = APEX_AT_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvAtUv = atUv;'); sh.fragmentShader = APEX_AT_F + sh.fragmentShader.replace('#include <map_fragment>', APEX_AT_MAP); }
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', `
       float sunVis = 1.0;
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -70,8 +77,82 @@ function skullWorldMaterial(src, lm, scale) {
         irradiance = ( lightMapTexel.rgb + vec3( 0.07, 0.078, 0.09 ) ) * lightMapIntensity * mix( 1.0, 0.4 + 0.6 * sunVis, sunK ); // + a little sky: shade and rooms never go black
       #endif`).replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n      reflectedLight.directDiffuse = vec3( 0.0 );');
   };
-  m.customProgramCacheKey = () => 'skullWorld';
-  return m;
+  m.customProgramCacheKey = () => (arr ? 'skullWorldA' : 'skullWorld');
+}
+
+// v68o the Apex atlas (user 12-04 B, as the SF2 maps' v68n): the world's and the props' colour maps in texture arrays (07u texArrays).
+// A frozen frame drew 60–75 world meshes (one per material) and 150–250 instanced prop batches (one per model × material × square),
+// and three.js sets every draw up anew. Now the world is one mesh per array × cut-out × in-front × lightmap, and the props one
+// BatchedMesh per array × cut-out × side × in-front (one multi-draw: WEBGL_multi_draw). A prop material's colour is a vertex colour,
+// its roughness / metalness a vertex attribute, the bake's dimming its instance colour as before; each old batch keeps its culling
+// (its distance, and the view on its bounding sphere), so the same props are drawn as before.
+const APEX_AT_V = 'attribute vec3 atUv;\nvarying vec3 vAtUv;\n', APEX_AT_F = 'uniform sampler2DArray apexArr;\nvarying vec3 vAtUv;\n', APEX_AT_MAP = 'diffuseColor *= texture( apexArr, vAtUv );';
+const apexWorldOk = (o, src) => !Array.isArray(o.material) && !!src && !APEX_HIDE.test(src.name) && texArrayOk(src.map) && apexGeoOk(o.geometry) && !!o.geometry.attributes.uv1;
+const apexGeoOk = (g, noUv = false) => !!g.attributes.position && !!g.attributes.normal && (noUv || !!g.attributes.uv) && !(g.morphAttributes && g.morphAttributes.position) && g.groups.length <= 1 && g.drawRange.start === 0 && g.drawRange.count === Infinity;
+const APEX_NOMAP = { chunk: -1, layer: 0 }; // (a prop material with no colour map: its own group, no array)
+const apexPropOk = (m, g) => !Array.isArray(m) && !!m && m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial && (!m.map || texArrayOk(m.map)) && m.visible && !m.transparent && m.opacity === 1 && !m.vertexColors
+  && !m.flatShading && !m.wireframe && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.aoMap && !m.emissiveMap && !m.alphaMap && !m.lightMap && !m.bumpMap && !m.displacementMap
+  && !m.alphaHash && m.blending === THREE.NormalBlending && m.depthWrite && m.depthTest && m.colorWrite && !m.clippingPlanes && apexGeoOk(g, !m.map);
+// the world's parts of one group as one mesh, in world space (a mirrored part wound back)
+function apexWorldMerge(list) {
+  let nv = 0, ni = 0; for (const { o } of list) { const g = o.geometry; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+  const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 3), U1 = new Float32Array(nv * 2), C = new Float32Array(nv * 3), I = new Uint32Array(ni);
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3(); let vo = 0, io = 0;
+  for (const { o, src, at } of list) {
+    const g = o.geometry, gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv, g1 = g.attributes.uv1, n = gp.count, M = o.matrixWorld, flip = M.determinant() < 0, c = src.color;
+    nm.getNormalMatrix(M);
+    for (let i = 0; i < n; i++) {
+      const j = vo + i;
+      v.fromBufferAttribute(gp, i).applyMatrix4(M); P[j * 3] = v.x; P[j * 3 + 1] = v.y; P[j * 3 + 2] = v.z;
+      v.fromBufferAttribute(gn, i).applyMatrix3(nm).normalize(); N[j * 3] = v.x; N[j * 3 + 1] = v.y; N[j * 3 + 2] = v.z;
+      U[j * 3] = gu.getX(i); U[j * 3 + 1] = gu.getY(i); U[j * 3 + 2] = at.layer; U1[j * 2] = g1.getX(i); U1[j * 2 + 1] = g1.getY(i);
+      C[j * 3] = c.r; C[j * 3 + 1] = c.g; C[j * 3 + 2] = c.b;
+    }
+    const gi = g.index, cnt = gi ? gi.count : n, ix = (k) => vo + (gi ? gi.getX(k) : k);
+    for (let k = 0; k + 2 < cnt; k += 3) { I[io++] = ix(k); I[io++] = ix(flip ? k + 2 : k + 1); I[io++] = ix(flip ? k + 1 : k + 2); }
+    vo += n;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.setAttribute('atUv', new THREE.BufferAttribute(U, 3));
+  geo.setAttribute('uv1', new THREE.BufferAttribute(U1, 2)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); geo.setIndex(new THREE.BufferAttribute(I, 1));
+  geo.computeBoundingSphere(); return geo;
+}
+// a prop model as one material shows it: its uv + layer, the material's colour (linear) and roughness / metalness on every vertex
+function apexPropGeo(g, m, at) {
+  const gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv, n = gp.count, c = m.color;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = at.chunk < 0 ? null : new Float32Array(n * 3), C = new Float32Array(n * 3), RM = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    P[i * 3] = gp.getX(i); P[i * 3 + 1] = gp.getY(i); P[i * 3 + 2] = gp.getZ(i); N[i * 3] = gn.getX(i); N[i * 3 + 1] = gn.getY(i); N[i * 3 + 2] = gn.getZ(i);
+    if (U) { U[i * 3] = gu.getX(i); U[i * 3 + 1] = gu.getY(i); U[i * 3 + 2] = at.layer; } C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b; RM[i * 2] = m.roughness; RM[i * 2 + 1] = m.metalness;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(P, 3)); out.setAttribute('normal', new THREE.BufferAttribute(N, 3)); if (U) out.setAttribute('atUv', new THREE.BufferAttribute(U, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(C, 3)); out.setAttribute('atRM', new THREE.BufferAttribute(RM, 2));
+  const I = new Uint32Array(g.index ? g.index.count : n); if (g.index) for (let k = 0; k < I.length; k++) I[k] = g.index.getX(k); else for (let k = 0; k < n; k++) I[k] = k;
+  out.setIndex(new THREE.BufferAttribute(I, 1)); return out;
+}
+function apexPropMat(arr, m) {
+  const mt = new THREE.MeshStandardMaterial({ vertexColors: true, side: m.side, alphaTest: m.alphaTest, envMapIntensity: m.envMapIntensity, emissive: m.emissive, emissiveIntensity: m.emissiveIntensity, fog: m.fog, roughness: 1, metalness: 0 });
+  if (m.polygonOffset) { mt.polygonOffset = true; mt.polygonOffsetFactor = m.polygonOffsetFactor; mt.polygonOffsetUnits = m.polygonOffsetUnits; }
+  mt.onBeforeCompile = (sh) => {
+    if (arr) sh.uniforms.apexArr = { value: arr };
+    sh.vertexShader = (arr ? APEX_AT_V : '') + 'attribute vec2 atRM;\nvarying vec2 vAtRM;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\t' + (arr ? 'vAtUv = atUv; ' : '') + 'vAtRM = atRM;');
+    sh.fragmentShader = (arr ? APEX_AT_F : '') + 'varying vec2 vAtRM;\n' + sh.fragmentShader.replace('#include <map_fragment>', arr ? APEX_AT_MAP : '')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vAtRM.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vAtRM.y;');
+  };
+  mt.customProgramCacheKey = () => (arr ? 'apexAtP' : 'apexAtPn');
+  return mt;
+}
+// the props of one group: every old batch (rec) keeps its bounding sphere and draw distance — culled on the camera of each render
+// as three culled its InstancedMesh, its instances shown or hidden together
+const _apFr = new THREE.Frustum(), _apPM = new THREE.Matrix4();
+class ApexBatched extends THREE.BatchedMesh {
+  constructor(...a) { super(...a); this.recs = []; this.frustumCulled = false; this.perObjectFrustumCulled = false; this.sortObjects = false; }
+  onBeforeRender(r, scene, cam, geo, mat, grp) {
+    _apFr.setFromProjectionMatrix(_apPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), r.coordinateSystem);
+    for (const q of this.recs) { const v = q.dv && _apFr.intersectsSphere(q.sphere); if (v !== q.on) { q.on = v; for (const id of q.ids) this.setVisibleAt(id, v); } }
+    super.onBeforeRender(r, scene, cam, geo, mat, grp);
+  }
 }
 
 // The play area's floors as PhysicsWorld terrain for corpses / dropped guns / casings (their box hulls get ground contacts);
@@ -92,14 +173,14 @@ class TriGround {
 // one is held up by triangles: litter (draws to < 75 m) in 48 m squares so it is culled close, the rest 128 m (Intel 56 → 64 FPS, hitches −60 %)
 const APEX_CELL = 128, APEX_CELL_SMALL = 48, APEX_SMALL = 2.7; // m; APEX_SMALL: a prop's radius under which it draws to < 75 m (SkullStreaming far)
 class SkullStreaming {
-  constructor(b, tris, meshes) {
+  constructor(b, tris, meshes, recs = []) {
     // how far a batch draws grows with its pieces' size: litter goes at 45 m, a house frame at 160 (draw calls halved)
     const M = new THREE.Matrix4();
     for (const m of meshes) {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
       m.getMatrixAt(0, M); m.userData.far = clamp(m.geometry.boundingSphere.radius * M.getMaxScaleOnAxis() * 28, 38, 150); // (v68m was ×35, 45–160 m)
     }
-    this.b = b; this.meshes = meshes; this.cullT = 0; }
+    this.b = b; this.meshes = meshes; this.recs = recs; this.cullT = 0; }
   tick() {} // v63m grenades on a triangle map bounce in Match.stepGrenades (swept rays + floor rest): cannon trimesh tiles of the map
   // (16 m, 3×3 around each grenade, ~100k triangles) cost up to 100 ms a step
   render(dt) {
@@ -107,6 +188,7 @@ class SkullStreaming {
     this.cullT = 0.25;
     const p = this.b.game.camera.position;
     for (const m of this.meshes) m.visible = m.boundingSphere.center.distanceTo(p) - m.boundingSphere.radius < m.userData.far;
+    for (const q of this.recs) q.dv = q.sphere.center.distanceTo(p) - q.sphere.radius < q.far; // (v68o an atlas batch: the same rule)
   }
   interact() { return false; }
   prompt() { return null; }
@@ -180,13 +262,14 @@ function apexTriMap(def) {
       // visuals: the two world halves with their lightmaps; props instanced per geometry / material / 64 m cell
       gltf.scene.updateMatrixWorld(true);
       const batches = new Map(), igpu = gpuIntegrated(), worldMats = new Map(), scale = Math.PI * 1.0, sunLm = manifest.lightmaps.inner.max * 0.8; // sunlit ground ≈ 80 % of the bake's top
-      const meshes = []; let objects = 0; const front = new Map(), zfix = this._tri.zfix || new Set(); // (v66s)
+      const meshes = [], wents = []; let objects = 0; const front = new Map(), zfix = this._tri.zfix || new Set(); // (v66s)
       const fronted = (m) => { if (!front.has(m.uuid)) front.set(m.uuid, apexFront(m.clone(), -4)); return front.get(m.uuid); };
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return; objects++;
       if (APEX_ARENA_SHELL.test(o.name) || APEX_ARENA_SHELL.test(o.parent?.name || '') || /cubemap|ascent_test_colors/i.test((Array.isArray(o.material) ? o.material[0] : o.material).name)) return; // the Arenas shell (its hex dome wears a dev test material) hides the sky; reflection-probe boxes
         if (/^World_(inner|outer)/.test(o.name) || /^World_(inner|outer)/.test(o.parent?.name || '')) {
           const part = /inner/.test(o.name + (o.parent?.name || '')) ? 'inner' : 'outer', L = lm[part], max = manifest.lightmaps[part].max;
+          if (this.atlas !== false && apexWorldOk(o, o.material)) { wents.push({ o, src: o.material, part }); return; } // (v68o merged below if the atlas has its map)
           const conv = (m) => { const k = m.uuid + part; if (!worldMats.has(k)) worldMats.set(k, skullWorldMaterial(m, L, max * scale)); return worldMats.get(k); };
           const mesh = new THREE.Mesh(o.geometry, Array.isArray(o.material) ? o.material.map(conv) : conv(o.material));
           mesh.matrixAutoUpdate = false; mesh.matrix.copy(o.matrixWorld); mesh.matrixWorldNeedsUpdate = true;
@@ -208,7 +291,41 @@ function apexTriMap(def) {
         if (!batches.has(key)) batches.set(key, { geo: o.geometry, mat: o.material, matrices: [], light: [] });
         batches.get(key).matrices.push(o.matrixWorld.clone()); batches.get(key).light.push(o.userData.lm ?? o.parent?.userData.lm ?? -1);
       });
+      // v68o the atlas: once a page load (the preload is kept), from every map the world and the props could take
+      const R = sharedRenderer(); let A = null;
+      if (this.atlas !== false && R) {
+        if (this._tri.atlas === undefined) try {
+          const texs = wents.map((e) => e.src.map); for (const bt of batches.values()) if (apexPropOk(bt.mat, bt.geo) && bt.mat.map) texs.push(bt.mat.map);
+          this._tri.atlas = texArrays(R, texs);
+        } catch (e) { console.warn('apex atlas', e); this._tri.atlas = null; }
+        A = this._tri.atlas;
+      }
+      const wgroups = new Map();
+      for (const e of wents) {
+        e.at = A && A.layer.get(e.src.map.uuid);
+        const part = e.part, scale = manifest.lightmaps[part].max * Math.PI * 1.0;
+        if (!e.at) { // (not in the atlas: its own mesh, as before)
+          const k = e.src.uuid + part; if (!worldMats.has(k)) worldMats.set(k, skullWorldMaterial(e.src, lm[part], scale));
+          const mesh = new THREE.Mesh(e.o.geometry, worldMats.get(k)); mesh.matrixAutoUpdate = false; mesh.matrix.copy(e.o.matrixWorld); mesh.matrixWorldNeedsUpdate = true;
+          mesh.receiveShadow = true; mesh.castShadow = false; b.scene.add(mesh); continue;
+        }
+        const at = e.src.alphaTest || (e.src.transparent ? 0.35 : 0), fr = APEX_FRONT.test(e.src.name), k = [e.at.chunk, at, fr, part].join('|');
+        if (!wgroups.has(k)) wgroups.set(k, { at, fr, part, scale, list: [] }); wgroups.get(k).list.push(e);
+      }
+      for (const g of wgroups.values()) {
+        const mt = new THREE.MeshLambertMaterial({ vertexColors: true, lightMap: lm[g.part], lightMapIntensity: g.scale, side: THREE.DoubleSide, alphaTest: g.at });
+        mt.name = 'apex world ' + g.list[0].at.chunk + (g.at ? ' cut' : '') + (g.fr ? ' front' : '') + ' ' + g.part; if (g.fr) apexFront(mt); skullWorldHook(mt, A.arrs[g.list[0].at.chunk]);
+        const mesh = new THREE.Mesh(apexWorldMerge(g.list), mt); mesh.name = mt.name + ' ×' + g.list.length; mesh.matrixAutoUpdate = false;
+        mesh.receiveShadow = true; mesh.castShadow = false; b.scene.add(mesh);
+      }
+      const pgroups = new Map(), recs = [], why = {}, c = new THREE.Color(), lk = (v) => (v < 0 ? 1 : clamp(v / (sunLm * 0.5), 0.5, 1));
       for (const batch of batches.values()) {
+        const m = batch.mat, at = A && apexPropOk(m, batch.geo) && (m.map ? A.layer.get(m.map.uuid) : APEX_NOMAP);
+        if (at) {
+          const k = [at.chunk, m.alphaTest, m.side, m.polygonOffset ? m.polygonOffsetFactor + '/' + m.polygonOffsetUnits : '-', m.envMapIntensity, m.emissive.getHexString() + '*' + m.emissiveIntensity, m.fog].join('|');
+          if (!pgroups.has(k)) pgroups.set(k, { m, at, list: [] }); batch.at = at; pgroups.get(k).list.push(batch); continue;
+        }
+        if (A) { const m0 = [].concat(m)[0], w = Array.isArray(m) ? 'multi' : !m0.isMeshStandardMaterial ? m0.type : !m0.map ? 'nomap' : !texArrayOk(m0.map) ? 'tex' : !apexPropOk(m0, batch.geo) ? (m0.transparent ? 'transparent' : 'mat') : 'layer'; why[w] = (why[w] || 0) + 1; } // (what the atlas left out: __triMap)
         const mesh = new THREE.InstancedMesh(batch.geo, batch.mat, batch.matrices.length);
         batch.matrices.forEach((m, i) => mesh.setMatrixAt(i, m)); mesh.computeBoundingSphere();
         // the bake under each prop (tools/blender/skulltown_export.py 'lm'): live sun and sky light it, so one indoors or in deep
@@ -220,9 +337,23 @@ function apexTriMap(def) {
         mesh.castShadow = false; mesh.receiveShadow = true; // their shadows are in the bake
         b.scene.add(mesh); meshes.push(mesh);
       }
+      const sph = new THREE.Sphere();
+      for (const g of pgroups.values()) {
+        const pairs = new Map(); let nv = 0, ni = 0, nInst = 0;
+        for (const bt of g.list) { const pk = bt.geo.uuid + '|' + bt.mat.uuid; if (!pairs.has(pk)) { pairs.set(pk, bt); nv += bt.geo.attributes.position.count; ni += bt.geo.index ? bt.geo.index.count : bt.geo.attributes.position.count; } nInst += bt.matrices.length; }
+        const mt = apexPropMat(g.at.chunk < 0 ? null : A.arrs[g.at.chunk], g.m); mt.name = 'apex props ' + g.at.chunk + (g.m.alphaTest ? ' cut' : '') + (g.m.polygonOffset ? ' front' : '');
+        const bm = new ApexBatched(nInst, nv, ni, mt), gid = new Map(); bm.name = mt.name + ' ×' + g.list.length;
+        for (const [pk, bt] of pairs) { const cg = apexPropGeo(bt.geo, bt.mat, bt.at); gid.set(pk, bm.addGeometry(cg)); cg.dispose(); }
+        for (const bt of g.list) {
+          const id0 = gid.get(bt.geo.uuid + '|' + bt.mat.uuid), gs = bt.geo.boundingSphere, q = { sphere: new THREE.Sphere().makeEmpty(), far: clamp(gs.radius * bt.matrices[0].getMaxScaleOnAxis() * 28, 38, 150), ids: [], dv: true, on: true };
+          bt.matrices.forEach((M, i) => { const id = bm.addInstance(id0); bm.setMatrixAt(id, M); bm.setColorAt(id, c.setScalar(lk(bt.light[i]))); q.ids.push(id); q.sphere.union(sph.copy(gs).applyMatrix4(M)); });
+          bm.recs.push(q); recs.push(q);
+        }
+        bm.castShadow = false; bm.receiveShadow = true; b.scene.add(bm);
+      }
       const doors = new ApexDoors(b, manifest.doors, this._tri.door);
-      b.mechs.push(doors, new SkullStreaming(b, soup, meshes));
-      window.__triMap = { objects, drawGroups: batches.size, doors: doors.doors.length, triangles: soup.n, manifest };
+      b.mechs.push(doors, new SkullStreaming(b, soup, meshes, recs));
+      window.__triMap = { objects, drawGroups: batches.size, doors: doors.doors.length, triangles: soup.n, manifest, atlas: A && { arrays: A.arrs.length, layers: A.layer.size, world: wgroups.size, props: pgroups.size, left: meshes.length, why } };
       LT['visuals + doors'] = Math.round(performance.now() - t1);
     }
   }, def);

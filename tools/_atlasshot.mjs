@@ -39,7 +39,7 @@ async function grab(file, map, defx = null) {
     const views = [...sp('alpha').slice(0, 2), ...sp('bravo').slice(0, 2)].map((p, i) => ({ p: new THREE.Vector3(p.x, p.y + 1.6, p.z), yaw: i * 1.7 + 0.4, pitch: -0.08 }));
     if (def.shot) views.push({ p: new THREE.Vector3(...def.shot.pos), t: new THREE.Vector3(...def.shot.target) });
     if (def.thumb) views.push({ p: new THREE.Vector3(...def.thumb.pos), t: new THREE.Vector3(...def.thumb.target) });
-    const look = (v) => { cam.position.copy(v.p); if (v.t) cam.lookAt(v.t); else cam.rotation.set(v.pitch, v.yaw, 0); cam.updateMatrixWorld(true); if (M.followShadow) M.followShadow(); R.shadowMap.needsUpdate = true; }; // (the sun's shadow box follows the camera: here, not the player)
+    const look = (v) => { cam.position.copy(v.p); if (v.t) cam.lookAt(v.t); else cam.rotation.set(v.pitch, v.yaw, 0); cam.updateMatrixWorld(true); if (M.followShadow) M.followShadow(); R.shadowMap.needsUpdate = true; for (const mc of (M.builder && M.builder.mechs) || []) if ('cullT' in mc) { mc.cullT = 0; mc.render(0); } }; // (v68o Apex: its streaming culls by the camera's distance) // (the sun's shadow box follows the camera: here, not the player)
     const shots = []; let calls = 0;
     for (const v of views) { look(v); for (let i = 0; i < 3; i++) post.render(0, true); shots.push(R.domElement.toDataURL('image/png')); }
     const t = [], tc = [], pv = []; R.info.autoReset = false;
@@ -47,8 +47,8 @@ async function grab(file, map, defx = null) {
       for (let i = 0; i < 20; i++) { R.info.reset(); const a = performance.now(); post.render(0, true); const c = performance.now(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); t.push(performance.now() - a); tc.push(c - a); calls += R.info.render.calls; }
       const tv = t.slice(-20).sort((a, b) => a - b); pv.push(+tv[10].toFixed(2)); }
     R.info.autoReset = true; t.sort((a, b) => a - b); tc.sort((a, b) => a - b);
-    const at = def._s2 && def._s2.atlas, avg = (a) => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(2) : 0, ne = Math.min(4, pv.length);
-    let mats = new Set(), meshes = 0; M.scene.traverse((o) => { if (o.isMesh && / ×\d+/.test(o.name)) { meshes++; mats.add(o.material); } });
+    const at = (def._s2 && def._s2.atlas) || (window.__triMap && window.__triMap.atlas && { stats: window.__triMap.atlas }), avg = (a) => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(2) : 0, ne = Math.min(4, pv.length);
+    let mats = new Set(), meshes = 0; M.scene.traverse((o) => { if (o.isMesh && (/ ×\d+/.test(o.name) || o.isInstancedMesh || o.isBatchedMesh || (def._tri && o.parent === M.scene && !o.isSkinnedMesh))) { meshes++; for (const x of [].concat(o.material)) mats.add(x); } });
     return { size: R.domElement.width + 'x' + R.domElement.height + '@' + R.getPixelRatio().toFixed(3) + ' s' + app.post.scale, shots, ms: +t[t.length >> 1].toFixed(2), eye: avg(pv.slice(0, ne)), over: avg(pv.slice(ne)), pv, cpu: +tc[tc.length >> 1].toFixed(2), calls: Math.round(calls / t.length), meshes, mats: mats.size, atlas: at ? at.stats : null, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 };
   }, [map, defx]);
   await b.close(); return { ...r, errs };

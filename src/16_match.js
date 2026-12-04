@@ -1157,6 +1157,7 @@ class Match {
     for (const b of this.bots) if (b.tag) b.tag.material.map.dispose();
     const texs = new Set();
     this.scene.traverse((o) => {
+      if (o.isBatchedMesh) o.dispose(); // (v68o the Apex atlas: its matrix / colour / draw-list textures too)
       if (o.geometry && !o.userData.keepGeo) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) { for (const k of ['map', 'normalMap', 'roughnessMap', 'alphaMap', 'emissiveMap']) if (m[k]) texs.add(m[k]); if (!m.userData.keep) m.dispose(); }

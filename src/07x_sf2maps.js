@@ -1,7 +1,7 @@
 import { b64bytes, THREE } from './01_core.js';
 import { TRI_SURFACES, TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
-import { apexGLTF, sharedRenderer } from './07u_apex.js';
+import { apexGLTF, sharedRenderer, texArrayOk, texArrays } from './07u_apex.js';
 import { TriGround } from './07w_skulltown.js';
 /* =====================================================================
    v65o SPECIAL FORCE 2'S OWN MAPS (user 10-29: every regular SF2 map) — built from the user's install by tools/sf2_map_build.mjs:
@@ -192,11 +192,9 @@ function sf2Merge(list, sheets, def, A = null, mats = null) {
 // tiles — a material's colour a vertex colour; every sheet pair has its rect on one NormalizedAverageColor and one DirectionalMax
 // page, 8 texels of its own edge around it (the mipmaps don't bleed into the next). A draw: one array × cut-out or not × shadow or not
 // × page × square of the map; one material for every draw of an array. Built once a page load (the map's preload is kept).
-const SF2_ARR_BYTES = 96e6, SF2_LM_G = 8; // (one texture at most 96 MB: D3D11 promises 128 MB a resource on any GPU)
+const SF2_ARR_BYTES = 96e6, SF2_LM_G = 8; // (a page at most 96 MB, as an array: D3D11 promises 128 MB a resource on any GPU)
 function sf2AtOk(mt) {
-  const t = mt && mt.map;
-  return !!t && t.isCompressedTexture && !t.isCompressedArrayTexture && !!t.mipmaps && t.mipmaps.length > 0 && t.mipmaps.every((q) => q && q.data && q.data.byteLength) && (t.channel || 0) === 0
-    && t.wrapS === THREE.RepeatWrapping && t.wrapT === THREE.RepeatWrapping && !t.offset.x && !t.offset.y && t.repeat.x === 1 && t.repeat.y === 1 && !t.rotation
+  return !!mt && texArrayOk(mt.map) // (v68o the arrays: 07u texArrays, shared with the Apex atlas)
     && !mt.transparent && mt.opacity === 1 && !mt.alphaMap && !mt.aoMap && !mt.emissiveMap && !mt.alphaHash && !mt.polygonOffset && mt.depthWrite && mt.depthTest
     && mt.blending === THREE.NormalBlending && !(mt.emissive && mt.emissive.getHex()) && mt.side === THREE.DoubleSide;
 }
@@ -238,24 +236,9 @@ function sf2Skyline(items, w, hMax) {
 }
 // → { layer: texture uuid → { chunk, layer }, arrs, rect: 'nac|max' → { page, x, y, w, h } (0–1 on the page), pages: [{ nac, max }] }
 function sf2AtlasBuild(R, ents, sheets) {
-  const gl = R.getContext(), maxL = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS), maxT = R.capabilities.maxTextureSize;
-  const layer = new Map(), chunks = [], open = new Map();
-  for (const { m } of ents) {
-    const mt = m.material, t = mt && mt.map; if (!t || layer.has(t.uuid) || !sf2AtOk(mt)) continue;
-    const mm = t.mipmaps, bytes = mm.reduce((a, q) => a + q.data.byteLength, 0), k = [mm[0].width, mm[0].height, t.format, t.type, t.colorSpace, mm.length].join('|');
-    let ch = open.get(k);
-    if (ch && ch.tex[0].mipmaps.some((q, i) => q.data.byteLength !== mm[i].data.byteLength)) continue; // (not one layer's bytes: drawn the old way)
-    if (!ch || ch.bytes + bytes > SF2_ARR_BYTES || ch.tex.length >= maxL) { ch = { i: chunks.length, tex: [], bytes: 0 }; chunks.push(ch); open.set(k, ch); }
-    layer.set(t.uuid, { chunk: ch.i, layer: ch.tex.length }); ch.tex.push(t); ch.bytes += bytes;
-  }
+  const maxT = R.capabilities.maxTextureSize;
+  const { layer, arrs } = texArrays(R, ents.filter((e) => sf2AtOk(e.m.material)).map((e) => e.m.material.map)); // (a map whose mip sizes differ from its array's: drawn the old way)
   if (!layer.size) return null;
-  const arrs = chunks.map((ch) => {
-    const t0 = ch.tex[0], n = ch.tex.length;
-    const mips = t0.mipmaps.map((q, i) => { const L = q.data.byteLength, d = new Uint8Array(L * n); ch.tex.forEach((t, j) => { const s = t.mipmaps[i].data; d.set(new Uint8Array(s.buffer, s.byteOffset, L), j * L); }); return { data: d, width: q.width, height: q.height }; });
-    const a = new THREE.CompressedArrayTexture(mips, mips[0].width, mips[0].height, n, t0.format, t0.type);
-    a.colorSpace = t0.colorSpace; a.wrapS = a.wrapT = THREE.RepeatWrapping; a.minFilter = t0.minFilter; a.magFilter = t0.magFilter; a.anisotropy = 4; a.generateMipmaps = false; a.needsUpdate = true;
-    R.initTexture(a); for (const q of a.mipmaps) q.data = null; return a; // (on the GPU now: its JS copy dropped — nothing uploads it again)
-  });
   // the light sheets, pair by pair (one rect on both pages), tallest first
   const pairs = new Map(); for (const { L } of ents) if (L.tex && sheets[L.tex] && !pairs.has(L.tex + '|' + L.max)) pairs.set(L.tex + '|' + L.max, { tn: sheets[L.tex], tm: sheets[L.max] || SF2_WHITE });
   const G = SF2_LM_G, al = (q) => Math.ceil(q / 16) * 16, list = [...pairs].map(([k, p]) => ({ k, ...p, w: p.tn.image.width, h: p.tn.image.height })).sort((a, b) => b.h - a.h || b.w - a.w);
