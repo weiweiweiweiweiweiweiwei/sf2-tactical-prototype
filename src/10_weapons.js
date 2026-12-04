@@ -183,7 +183,6 @@ class Weapon {
       const big = this.kind === 'sniper' || this.kind === 'shotgun';
       g.effects.playerMuzzleLight(mz, this.suppressed ? 0.25 : big ? 1.4 : 1);
       ws.muzzleLight(this.suppressed ? 0.25 : 1);
-      if (this.tracerEvery && this.shots % this.tracerEvery === 0 && !(ws.scopedIn && this.scoped)) g.effects.tracer(mz, res.end, this.kind === 'sniper' ? 520 : 400, this.kind === 'sniper' ? 6 : 3.5);
       if (this.kind !== 'sniper' && this.kind !== 'shotgun') this.ejectCasing(ray, false);
       g.audio.gunshot(this.sound, null, this.soundRate, this.sf2Shot ?? this.sf2);
     } else g.thirdPersonShot(p, this.def, mz, res.end, this.shots);

@@ -77,7 +77,7 @@ class Match {
     await this.setupEnvironment();
     // v62t the level is complete and lit: its shaders start compiling now (KHR_parallel_shader_compile — off the main thread) while
     // the nav graph, soldiers and guns load; the compile stage below then waits only for what is left (soldiers, viewmodel, effects)
-    this.effects = new Effects(this.scene, app.tex, this.audio); // (v62t before the compile: its muzzle / blast lights count in every lit shader)
+    this.effects = new Effects(this.scene, app.tex, this.audio); this.effects.camera = this.camera; // (v62t before the compile: its muzzle / blast lights count in every lit shader) (v68k the camera: particle sort, smoke veil, LOD)
     app.post.applyWorld(this, activeQuality());
     const tc = performance.now(); this._precompile = app.renderer.compileAsync ? app.post.compileAsync(this.scene, this.camera, null, activeQuality()).then(() => { if (window.__loadT) window.__loadT['world shaders (background)'] = Math.round(performance.now() - tc); }).catch(() => {}) : null;
     progress(0.56, '計算 Bot 導航網格'); await nextFrame();
@@ -88,7 +88,7 @@ class Match {
     progress(0.7, '部署部隊'); await nextFrame();
     this.player = new Player(this);
     if (this.isClient) this.player.team = this.net.team === 'bravo' ? 'bravo' : 'alpha'; // a client plays on his room team, with no bots of its own
-    const tg = performance.now(); await ensureGunModels(activeLoadouts(this.gunSet).flatMap((l) => loadoutDefs(this.mode, l))); // v65j only the guns of your three loadouts (F1–F3) if (window.__loadT) window.__loadT['gun models'] = Math.round(performance.now() - tg); // v45 Blender gun models (GLB) must be parsed before the viewmodels are built
+    const tg = performance.now(); await ensureGunModels(activeLoadouts(this.gunSet).flatMap((l) => loadoutDefs(this.mode, l))); try { app.makeIcons(); } catch (e) { console.warn('weapon icons', e); } // (v68k their icons, now that their models are in) // v65j only the guns of your three loadouts (F1–F3) if (window.__loadT) window.__loadT['gun models'] = Math.round(performance.now() - tg); // v45 Blender gun models (GLB) must be parsed before the viewmodels are built
     this.weapons = new WeaponSystem(this, loadoutDefs(this.mode, activeLoadouts(this.gunSet)[this.loadoutIndex])); this.weapons.setEnvironment(this.vmEnv || this.scene.environment);
     this.combatants.push(this.player);
     if (!this.isClient) {
@@ -375,11 +375,10 @@ class Match {
     return { end: origin.clone().addScaledVector(dir, endT), dist: endT, hitPlayer };
   }
 
-  // v25: muzzle flash, tracer and positional gunshot for a shot fired by anyone but the local player (remote humans)
+  // v25: muzzle flash and positional gunshot for a shot fired by anyone but the local player (remote humans) (v68k no tracer)
   thirdPersonShot(shooter, def, from, to, n = 1) {
     if (from.distanceTo(this.camera.position) < 110) {
       if (!def.suppressed) this.effects.worldFlash(from, def.kind === 'sniper' || def.kind === 'shotgun' ? 0.8 : 0.5);
-      if (def.kind === 'sniper' || (def.tracerEvery && n % def.tracerEvery === 0)) this.effects.tracer(from, to, 330, 3, 0xffc070);
     }
     this.audio.gunshot(def.sound, from, def.soundRate, def.sf2Shot ?? def.sf2);
   }
@@ -491,7 +490,7 @@ class Match {
     spr({ map: tex.dot(), color: new THREE.Color(0.45, 1, 0.8), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }); // a drop's glow
     spr({ map: tex.dot(), depthTest: false, transparent: true, sizeAttenuation: false }); // a name tag
     spr({ map: tex.dot(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false }); // a scope glint
-    spr({ map: this.effects.tex.smoke, color: 0xbfc3c6, transparent: true, depthWrite: false, opacity: 0, rotation: 1 }); // a smoke grenade's puff
+    for (const m of this.effects.warmMeshes()) add(m); // v68k the particle batches (smoke, puffs, fire, flashes) and the in-smoke veil
     return g;
   }
   // v67l a gun whose model is not loaded yet (v65j: only your own loadouts are, at load) used to be fetched and parsed the
@@ -505,7 +504,7 @@ class Match {
     const hosting = !!(this.net && this.net.role === 'host' && this.net.peers.size);
     if (this.phase === 'live' && (hosting || this.player.alive)) return;
     const def = Q.shift(); this._gunBusy = true;
-    ensureGunModels([def]).catch(() => {}).then(() => { this._gunBusy = false; this._warmGunTextures(def); });
+    ensureGunModels([def]).catch(() => {}).then(() => { this._gunBusy = false; this._warmGunTextures(def); this._iconsDue = true; });
   }
   // v68g …and its textures (and shaders) go to the GPU right away, still in the calm moment: three uploads a texture at its first draw, which was
   // the first time that gun dropped — mid-fight, 70–300 ms frozen at a kill (tools/out/_newprogs.mjs)
@@ -566,7 +565,7 @@ class Match {
     const S = this.rec.shots;
     while (K.shotIdx < S.length && S[K.shotIdx].t <= K.t) {
       const s = S[K.shotIdx++]; if (s.t < K.t0) continue;
-      this.effects.tracer(s.from, s.to, 400, 3.5, 0xffc070); this.effects.worldFlash(s.from, 0.6);
+      this.effects.worldFlash(s.from, 0.6);
       if (s.i === K.ki) this.audio.gunshot(s.def.sound, s.from, s.def.soundRate, s.def.sf2Shot ?? s.def.sf2);
     }
   }
@@ -1040,6 +1039,8 @@ class Match {
     if (client && this.rules.netTick) this.rules.netTick(dt); // v29: a client only animates the mode; its state comes from the host
     if (this.net) this.net.frame(dt);
     if (this._gunQ && this._gunQ.length) this._gunQueue();
+    // v68k the icons of the guns the queue loaded, at a calm moment too (a pass is a WebGL context + an edge filter: ~80 ms)
+    if (this._iconsDue && (this.phase !== 'live' || !this.player.alive)) { this._iconsDue = false; try { this.app.makeIcons(); } catch (e) { console.warn('weapon icons', e); } }
     const t2 = performance.now(), respawns = this.rules.respawns;
     if (!p.alive) {
       if (respawns) {

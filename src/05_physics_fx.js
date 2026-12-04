@@ -299,17 +299,90 @@ class ParticlePool {
   }
 }
 
+// v68k SF2's way of drawing its particles (docs/research/sf2/effects-performance.md: one emitter is one draw, a few big particles).
+// Every smoke cloud, explosion / bullet-impact puff, fireball and others' muzzle flash used to be a THREE.Sprite with its own
+// material — one draw call each (a smoke cloud alone 30; 400–560 draws in a grenade fight). Now camera-facing quads drawn by
+// instancing, two draws in all: the smoke-like ones (normal blending, sorted far → near once a frame) and the fire-like ones
+// (additive; the fire or the flash texture). A particle: position, size, rotation, colour, opacity (and which texture).
+const BB_VS = `attribute vec3 iPos; attribute vec4 iCol; attribute vec3 iSrt;
+uniform float nearFade;
+varying vec2 vUv; varying vec4 vCol; varying float vTex;
+#include <fog_pars_vertex>
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4(iPos, 1.0);
+  float a = iCol.a;
+  // (smoke) a big particle at the camera is a layer over the whole screen: it fades out once nearer than about 2/3 of its size
+  // (inside a cloud the veil takes over), and one that is faded out entirely is not rasterised at all
+  if (nearFade > 0.5) a *= clamp((-mvPosition.z - 0.2 * iSrt.x) / (0.45 * iSrt.x), 0.0, 1.0);
+  vCol = vec4(iCol.rgb, a); vUv = uv; vTex = iSrt.z;
+  float c = cos(iSrt.y), s = sin(iSrt.y); vec2 p = position.xy * iSrt.x;
+  mvPosition.xy += vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  gl_Position = a < 0.002 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+const BB_FS = `uniform sampler2D map0; uniform sampler2D map1;
+varying vec2 vUv; varying vec4 vCol; varying float vTex;
+#include <fog_pars_fragment>
+void main() {
+  vec4 t = mix(texture2D(map0, vUv), texture2D(map1, vUv), step(0.5, vTex));
+  gl_FragColor = vec4(vCol.rgb * t.rgb, vCol.a * t.a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+class BillboardBatch {
+  constructor(scene, cap, maps, additive) {
+    const q = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry();
+    g.setIndex(q.index); g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
+    this.cap = cap; this.n = 0; this.drawn = 0; this.pos = new Float32Array(cap * 3); this.col = new Float32Array(cap * 4); this.srt = new Float32Array(cap * 3);
+    this.attrs = [['iPos', this.pos, 3], ['iCol', this.col, 4], ['iSrt', this.srt, 3]].map(([k, a, n]) => { const b = new THREE.InstancedBufferAttribute(a, n); b.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, b); return b; });
+    g.instanceCount = 0;
+    const u = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map0: { value: null }, map1: { value: null }, nearFade: { value: additive ? 0 : 1 } }]);
+    u.map0.value = maps[0]; u.map1.value = maps[1] || maps[0];
+    const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: BB_VS, fragmentShader: BB_FS, transparent: true, depthWrite: false, fog: true, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+    this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.userData.noAO = true; scene.add(this.mesh);
+  }
+  add(x, y, z, size, rot, c, a, tex = 0) {
+    if (this.n >= this.cap || a < 0.003) return;
+    const i = this.n++, k3 = i * 3, k4 = i * 4;
+    this.pos[k3] = x; this.pos[k3 + 1] = y; this.pos[k3 + 2] = z; this.srt[k3] = size; this.srt[k3 + 1] = rot; this.srt[k3 + 2] = tex;
+    this.col[k4] = c.r; this.col[k4 + 1] = c.g; this.col[k4 + 2] = c.b; this.col[k4 + 3] = a;
+  }
+  flush() {
+    const n = this.drawn = this.n; this.mesh.geometry.instanceCount = n; this.mesh.visible = n > 0;
+    if (n) for (const b of this.attrs) { b.clearUpdateRanges(); b.addUpdateRange(0, n * b.itemSize); b.needsUpdate = true; }
+    this.n = 0;
+  }
+}
+// the smoke-like batch: particles are staged, then written far → near from the camera (alpha blending needs the order)
+class SortedBatch extends BillboardBatch {
+  constructor(...a) { super(...a); this.st = new Float32Array(this.cap * 6); this.sc = new Array(this.cap); this.depth = new Float32Array(this.cap); this.order = []; this.m = 0; this._cmp = (p, q) => this.depth[q] - this.depth[p]; }
+  push(x, y, z, size, rot, c, a) {
+    if (this.m >= this.cap || a < 0.003) return;
+    const i = this.m++, k = i * 6, s = this.st; s[k] = x; s[k + 1] = y; s[k + 2] = z; s[k + 3] = size; s[k + 4] = rot; s[k + 5] = a; this.sc[i] = c;
+  }
+  flushSorted(cam) {
+    const m = this.m, o = this.order, s = this.st; o.length = m;
+    for (let i = 0; i < m; i++) o[i] = i;
+    if (cam && m > 1) { const e = cam.matrixWorld.elements, px = e[12], py = e[13], pz = e[14], fx = -e[8], fy = -e[9], fz = -e[10];
+      for (let i = 0; i < m; i++) { const k = i * 6; this.depth[i] = (s[k] - px) * fx + (s[k + 1] - py) * fy + (s[k + 2] - pz) * fz; }
+      o.sort(this._cmp); }
+    for (let j = 0; j < m; j++) { const i = o[j], k = i * 6; this.add(s[k], s[k + 1], s[k + 2], s[k + 3], s[k + 4], this.sc[i], s[k + 5]); }
+    this.m = 0; this.flush();
+  }
+}
+const SMOKE_COL = new THREE.Color(0xbfc3c6), FIRE_COL = new THREE.Color(0xffc080), FLASH_COL = new THREE.Color(0xffd9a0);
+// v68k SF2's smoke screen is about 11 big particles (Grenade_Smoke_01: 5 growing ~14×, alpha ≤ 0.37, + Grenade_Smoke_B: 6) where
+// ours was 30 sprites. 12 here: 2 in the core, 10 spread evenly over the dome (a golden-angle spiral), each larger than before.
+const SMOKE_N = 12;
 class SmokeCloud {
   constructor(fx, pos, duration) {
-    this.fx = fx; this.pos = pos.clone(); this.t = 0; this.duration = duration; this.radius = 0; this.maxRadius = 4.6; this.dead = false;
-    this.puffs = [];
-    const tex = fx.tex.smoke;
-    for (let i = 0; i < 30; i++) {
-      const m = new THREE.SpriteMaterial({ map: tex, color: 0xbfc3c6, transparent: true, depthWrite: false, opacity: 0, rotation: Math.random() * 6.28 });
-      const s = new THREE.Sprite(m); s.userData.noAO = true;
-      const dir = new THREE.Vector3(rand(-1, 1), rand(0.05, 0.9), rand(-1, 1)).normalize();
-      s.userData.dir = dir; s.userData.d = rand(0.25, 1); s.userData.spin = rand(-0.15, 0.15); s.userData.size = rand(2.6, 4.2);
-      fx.scene.add(s); this.puffs.push(s);
+    this.fx = fx; this.pos = pos.clone(); this.t = 0; this.duration = duration; this.radius = 0; this.maxRadius = 4.6; this.dead = false; this.grow = 0; this.alpha = 0;
+    this.parts = [];
+    for (let i = 0; i < SMOKE_N; i++) {
+      const core = i < 2, u = (i - 2 + 0.5) / (SMOKE_N - 2), y = core ? rand(0.35, 0.7) : lerp(0.05, 0.95, u), h = Math.sqrt(1 - y * y), ang = i * 2.39996 + rand(-0.3, 0.3);
+      const dir = core ? new THREE.Vector3(rand(-1, 1), y, rand(-1, 1)).normalize() : new THREE.Vector3(Math.cos(ang) * h, y, Math.sin(ang) * h);
+      this.parts.push({ dir, d: core ? rand(0.15, 0.35) : rand(0.55, 0.85), size: core ? rand(5.4, 6.4) : rand(4.4, 5.6), rot: Math.random() * 6.28, spin: rand(-0.15, 0.15) });
     }
   }
   // Effective occlusion sphere used for LOS checks.
@@ -322,22 +395,34 @@ class SmokeCloud {
   }
   update(dt) {
     this.t += dt;
-    const grow = clamp(this.t / 2.2, 0, 1), fade = clamp((this.duration - this.t) / 3, 0, 1);
+    const grow = this.grow = clamp(this.t / 2.2, 0, 1), fade = clamp((this.duration - this.t) / 3, 0, 1);
     this.radius = this.maxRadius * (1 - Math.pow(1 - grow, 2)) * (fade > 0.3 ? 1 : fade / 0.3);
-    for (const s of this.puffs) {
-      const u = s.userData, r = this.radius * u.d;
-      s.position.set(this.pos.x + u.dir.x * r, this.pos.y + 0.4 + u.dir.y * r * 0.7, this.pos.z + u.dir.z * r);
-      const sc = u.size * (0.35 + 0.65 * grow); s.scale.set(sc, sc, 1);
-      s.material.rotation += u.spin * dt; s.material.opacity = 0.92 * Math.min(grow * 2, 1) * fade;
-    }
+    this.alpha = 0.92 * Math.min(grow * 2, 1) * fade;
+    for (const q of this.parts) q.rot += q.spin * dt;
     if (this.t >= this.duration) this.dispose();
   }
-  dispose() { if (this.dead) return; this.dead = true; for (const s of this.puffs) { this.fx.scene.remove(s); s.material.dispose(); } }
+  draw(B) {
+    const P = this.pos, r = this.radius, g = 0.35 + 0.65 * this.grow;
+    for (const q of this.parts) { const rr = r * q.d; B.push(P.x + q.dir.x * rr, P.y + 0.4 + q.dir.y * rr * 0.7, P.z + q.dir.z * rr, q.size * g, q.rot, SMOKE_COL, this.alpha); }
+  }
+  // how far the camera is inside the cloud (0 outside … 1 deep in), times how thick the cloud is now: the veil's opacity
+  veilAt(x, y, z) {
+    if (this.dead || this.radius < 0.5) return 0;
+    const dy = y - (this.pos.y + 0.4), e = Math.hypot(x - this.pos.x, dy > 0 ? dy / 0.7 : dy, z - this.pos.z) / this.radius;
+    return clamp((0.85 - e) / 0.35, 0, 1) * this.alpha / 0.92;
+  }
+  dispose() { this.dead = true; }
 }
+const VEIL_FS = `uniform vec3 color; uniform float opacity;
+void main() {
+  gl_FragColor = vec4(color, opacity);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
 
 class Effects {
   constructor(scene, tf, audio) {
-    this.scene = scene; this.audio = audio; this.tf = tf;
+    this.scene = scene; this.audio = audio; this.tf = tf; this.camera = null; this.hide = {}; this._v = new THREE.Vector3(); // (hide: tools switch groups off — smoke, puffs, fires)
     this.tex = { smoke: tf.smoke(), flash: tf.flash(), dot: tf.dot(), fire: tf.fire(), scorch: tf.scorch() };
     const decalMat = (map) => new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     this.decalMats = { concrete: decalMat(tf.bulletHole('concrete')), metal: decalMat(tf.bulletHole('metal')), wood: decalMat(tf.bulletHole('wood')), glass: decalMat(tf.bulletHole('glass')) };
@@ -353,32 +438,22 @@ class Effects {
     }
     this.scorches = []; this.scorchIdx = 0;
     for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), this.scorchMat); m.visible = false; m.userData.noAO = true; scene.add(m); this.scorches.push(m); }
-    this.tracers = [];
-    const tGeo = new THREE.BoxGeometry(1, 1, 1); tGeo.translate(0, 0, 0.5);
-    for (let i = 0; i < 48; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
-      const m = new THREE.Mesh(tGeo, mat); m.visible = false; m.frustumCulled = false; m.userData.noAO = true; scene.add(m);
-      this.tracers.push({ mesh: m, active: false, start: new THREE.Vector3(), dir: new THREE.Vector3(), dist: 0, t: 0, speed: 0, len: 0 });
-    }
+    // (v68k no tracers: SF2's guns have none — only 8 special skins do — and they cost next to nothing to drop, user 12-03 3A)
     this.sparks = new ParticlePool(scene, 700, this.tex.dot, true, 0.055);
     this.dust = new ParticlePool(scene, 700, this.tex.dot, false, 0.085);
+    this.smokeBatch = new SortedBatch(scene, 480, [this.tex.smoke], false);
+    this.fireBatch = new BillboardBatch(scene, 32, [this.tex.fire, this.tex.flash], true);
+    // inside a smoke cloud: one grey layer over the world (the gun is drawn after it) instead of a dozen full-screen particles
+    this.veil = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { color: { value: SMOKE_COL.clone().multiplyScalar(0.83) }, opacity: { value: 0 } },
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: VEIL_FS, transparent: true, depthTest: false, depthWrite: false }));
+    this.veil.frustumCulled = false; this.veil.renderOrder = 50; this.veil.visible = false; this.veil.userData.noAO = true; scene.add(this.veil);
     this.puffs = [];
-    for (let i = 0; i < 90; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.smoke, color: 0x9a9690, transparent: true, depthWrite: false, opacity: 0 }));
-      s.visible = false; s.userData.noAO = true; scene.add(s);
-      this.puffs.push({ s, t: 0, life: 0, vel: new THREE.Vector3(), s0: 0, s1: 0, a: 0 });
-    }
+    for (let i = 0; i < 90; i++) this.puffs.push({ on: false, p: new THREE.Vector3(), t: 0, life: 0, vel: new THREE.Vector3(), s0: 0, s1: 0, a: 0, rot: 0, c: new THREE.Color() });
     this.puffIdx = 0;
     this.fires = [];
-    for (let i = 0; i < 12; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.fire, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: 0xffc080 }));
-      s.visible = false; s.userData.noAO = true; scene.add(s); this.fires.push({ s, t: 0, life: 0, s0: 0, s1: 0 });
-    }
+    for (let i = 0; i < 12; i++) this.fires.push({ p: new THREE.Vector3(), t: 0, life: 0, s0: 0, s1: 0, rot: 0 });
     this.flashes = [];
-    for (let i = 0; i < 8; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.flash, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: 0xffd9a0 }));
-      s.visible = false; s.userData.noAO = true; scene.add(s); this.flashes.push({ s, t: 0 });
-    }
+    for (let i = 0; i < 8; i++) this.flashes.push({ p: new THREE.Vector3(), t: 0, size: 0, rot: 0 });
     // Fixed light pool (constant light count = no shader recompiles).
     this.playerLight = new THREE.PointLight(0xffaa33, 0, 8, 2); scene.add(this.playerLight);
     this.botLights = [new THREE.PointLight(0xffb060, 0, 10, 2), new THREE.PointLight(0xffb060, 0, 10, 2)]; this.botLights.forEach((l) => scene.add(l));
@@ -388,6 +463,10 @@ class Effects {
     this.playerLightT = 0;
     this.smokes = [];
   }
+  // the batches' programs, for Match._warmGroup (they are hidden until the first particle — compiled at load, not at the first grenade)
+  warmMeshes() { return [this.smokeBatch.mesh, this.fireBatch.mesh, this.veil].map((m) => { const o = new THREE.Mesh(m.geometry, m.material); o.renderOrder = m.renderOrder; return o; }); }
+  // v68k SF2's grenade LOD distances (15 / 30 m): farther away, fewer particles
+  _lod(pos) { const c = this.camera; if (!c) return 0; const e = c.matrixWorld.elements, d = Math.hypot(pos.x - e[12], pos.y - e[13], pos.z - e[14]); return d > 30 ? 2 : d > 15 ? 1 : 0; }
 
   decal(point, normal, material = 'concrete') {
     const key = this.decalMeshes[material] ? material : 'concrete', i = this.decalIdx, prev = this.decalSlot[i];
@@ -400,18 +479,10 @@ class Effects {
     const im = this.decalMeshes[key]; im.setMatrixAt(i, o.matrix); im.instanceMatrix.needsUpdate = true; im.visible = true;
   }
 
-  tracer(from, to, speed = 380, len = 3.5, color = 0xffd98a) {
-    const tr = this.tracers.find((t) => !t.active) || this.tracers[0];
-    tr.active = true; tr.start.copy(from); tr.dir.subVectors(to, from); tr.dist = tr.dir.length();
-    if (tr.dist < 0.5) { tr.active = false; return; }
-    tr.dir.divideScalar(tr.dist); tr.t = 0; tr.speed = speed; tr.len = len;
-    tr.mesh.material.color.setHex(color); tr.mesh.quaternion.setFromUnitVectors(TMP_V1.set(0, 0, 1), tr.dir); tr.mesh.visible = true;
-  }
-
   puff(p, vel, life, s0, s1, alpha, color = 0x9a9690) {
     const f = this.puffs[this.puffIdx]; this.puffIdx = (this.puffIdx + 1) % this.puffs.length;
-    f.s.position.copy(p); f.vel.copy(vel); f.t = 0; f.life = life; f.s0 = s0; f.s1 = s1; f.a = alpha;
-    f.s.material.color.setHex(color); f.s.material.rotation = Math.random() * 6.28; f.s.visible = true;
+    f.p.copy(p); f.vel.copy(vel); f.t = 0; f.life = life; f.s0 = s0; f.s1 = s1; f.a = alpha;
+    f.c.setHex(color); f.rot = Math.random() * 6.28; f.on = true;
   }
 
   impact(hit, loud = true) {
@@ -441,7 +512,7 @@ class Effects {
 
   worldFlash(pos, scale = 0.6) {
     const f = this.flashes.find((x) => x.t <= 0) || this.flashes[0];
-    f.s.position.copy(pos); f.s.scale.set(scale, scale, 1); f.s.material.rotation = Math.random() * 6.28; f.s.visible = true; f.t = 0.05;
+    f.p.copy(pos); f.size = scale; f.rot = Math.random() * 6.28; f.t = 0.05;
     const i = this.botLightIdx = (this.botLightIdx + 1) % 2; const l = this.botLights[i];
     l.position.copy(pos); l.intensity = 20; this.botLightT[i] = 0.05;
   }
@@ -449,24 +520,28 @@ class Effects {
   // Muzzle flash light: #ffaa33, intensity 15, distance 8, on for 0.04 s.
   playerMuzzleLight(pos, strength = 1) { this.playerLight.position.copy(pos); this.playerLight.intensity = 15 * strength; this.playerLightT = 0.04; }
 
+  _fire(pos, life, s0, s1) {
+    const f = this.fires.find((x) => x.t >= x.life) || this.fires[0];
+    f.p.copy(pos); f.t = 0; f.life = life; f.s0 = s0; f.s1 = s1; f.rot = Math.random() * 6.28;
+  }
+  // v68k as SF2's Granade_Explo_con_08_01: its smoke is a few puffs that are gone within ~2 s (was 10 puffs of 2.2–3.4 s), and
+  // past 15 m half the particles, past 30 m only one fireball and one puff
   explosion(pos) {
-    for (let i = 0; i < 3; i++) {
-      const f = this.fires.find((x) => x.t >= x.life) || this.fires[0];
-      f.s.position.copy(pos).add(TMP_V1.set(rand(-0.4, 0.4), rand(0.2, 0.9), rand(-0.4, 0.4))); f.t = 0; f.life = rand(0.28, 0.42); f.s0 = 0.8; f.s1 = rand(4, 5.5);
-      f.s.material.rotation = Math.random() * 6.28; f.s.visible = true;
-    }
-    for (let i = 0; i < 40; i++) this.sparks.emit(pos, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.3, 0.9), 1.8, 1.0, 0.4, -14);
-    for (let i = 0; i < 24; i++) this.dust.emit(pos, rand(-6, 6), rand(1, 8), rand(-6, 6), rand(0.6, 1.4), 0.3, 0.28, 0.25, -9);
-    for (let i = 0; i < 10; i++) this.puff(pos.clone().add(TMP_V1.set(rand(-1, 1), rand(0.2, 1.4), rand(-1, 1))), TMP_V2.set(rand(-1.2, 1.2), rand(0.6, 1.8), rand(-1.2, 1.2)), rand(2.2, 3.4), 1.0, rand(3.5, 5), 0.8, 0x3a3632);
+    const lod = this._lod(pos);
+    for (let i = 0; i < 3 - lod; i++) this._fire(this._v.copy(pos).add(TMP_V1.set(rand(-0.4, 0.4), rand(0.2, 0.9), rand(-0.4, 0.4))), rand(0.28, 0.42), 0.8, rand(4, 5.5));
+    if (lod < 2) { const k = lod ? 0.5 : 1;
+      for (let i = 0; i < 40 * k; i++) this.sparks.emit(pos, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.3, 0.9), 1.8, 1.0, 0.4, -14);
+      for (let i = 0; i < 24 * k; i++) this.dust.emit(pos, rand(-6, 6), rand(1, 8), rand(-6, 6), rand(0.6, 1.4), 0.3, 0.28, 0.25, -9); }
+    for (let i = 0, n = lod === 2 ? 1 : lod ? 2 : 4; i < n; i++) this.puff(this._v.copy(pos).add(TMP_V1.set(rand(-1, 1), rand(0.2, 1.4), rand(-1, 1))), TMP_V2.set(rand(-1.2, 1.2), rand(0.6, 1.8), rand(-1.2, 1.2)), rand(1.5, 2), 1.2, rand(4, 5.5), 0.85, 0x3a3632);
     this.boomLight.position.copy(pos).y += 0.8; this.boomLight.intensity = 120; this.boomT = 0.35;
     const sc = this.scorches[this.scorchIdx]; this.scorchIdx = (this.scorchIdx + 1) % this.scorches.length;
     sc.position.set(pos.x, pos.y + 0.01, pos.z); sc.rotation.set(-Math.PI / 2, 0, Math.random() * 6.28); sc.visible = true;
   }
 
   flashbang(pos) {
-    const f = this.fires.find((x) => x.t >= x.life) || this.fires[0];
-    f.s.position.copy(pos); f.t = 0; f.life = 0.18; f.s0 = 1; f.s1 = 6; f.s.visible = true;
-    for (let i = 0; i < 20; i++) this.sparks.emit(pos, rand(-5, 5), rand(0, 6), rand(-5, 5), rand(0.1, 0.3), 2, 2, 2, -8);
+    const lod = this._lod(pos);
+    this._fire(pos, 0.18, 1, 6);
+    for (let i = 0, n = lod === 2 ? 0 : lod ? 10 : 20; i < n; i++) this.sparks.emit(pos, rand(-5, 5), rand(0, 6), rand(-5, 5), rand(0.1, 0.3), 2, 2, 2, -8);
     this.boomLight.color.setHex(0xffffff); this.boomLight.position.copy(pos); this.boomLight.intensity = 400; this.boomT = 0.12;
   }
 
@@ -474,30 +549,31 @@ class Effects {
   smokeBlocks(a, b) { for (const s of this.smokes) if (!s.dead && s.blocks(a, b)) return true; return false; }
 
   update(dt) {
-    for (const tr of this.tracers) {
-      if (!tr.active) continue;
-      tr.t += dt;
-      const head = Math.min(tr.t * tr.speed, tr.dist), tail = Math.max(head - tr.len, 0);
-      if (tail >= tr.dist - 0.01 || tr.t > 1.5) { tr.active = false; tr.mesh.visible = false; continue; }
-      tr.mesh.position.copy(tr.start).addScaledVector(tr.dir, tail); tr.mesh.scale.set(0.018, 0.018, Math.max(head - tail, 0.01));
-    }
-    for (const f of this.flashes) if (f.t > 0) { f.t -= dt; if (f.t <= 0) f.s.visible = false; }
+    const SB = this.smokeBatch, FB = this.fireBatch, H = this.hide, cam = this.camera;
+    for (const f of this.flashes) if (f.t > 0) { f.t -= dt; if (f.t > 0 && !H.fires) FB.add(f.p.x, f.p.y, f.p.z, f.size, f.rot, FLASH_COL, 1, 1); }
     for (const f of this.puffs) {
-      if (!f.s.visible) continue;
+      if (!f.on) continue;
       f.t += dt; const k = f.t / f.life;
-      if (k >= 1) { f.s.visible = false; continue; }
-      f.s.position.addScaledVector(f.vel, dt); f.vel.multiplyScalar(Math.exp(-1.5 * dt));
-      const sc = lerp(f.s0, f.s1, 1 - Math.pow(1 - k, 2)); f.s.scale.set(sc, sc, 1); f.s.material.opacity = f.a * (1 - k);
+      if (k >= 1) { f.on = false; continue; }
+      f.p.addScaledVector(f.vel, dt); f.vel.multiplyScalar(Math.exp(-1.5 * dt));
+      if (!H.puffs) SB.push(f.p.x, f.p.y, f.p.z, lerp(f.s0, f.s1, 1 - Math.pow(1 - k, 2)), f.rot, f.c, f.a * (1 - k));
     }
     for (const f of this.fires) {
-      if (f.t >= f.life) { f.s.visible = false; continue; }
-      f.t += dt; const k = clamp(f.t / f.life, 0, 1), sc = lerp(f.s0, f.s1, Math.sqrt(k));
-      f.s.scale.set(sc, sc, 1); f.s.material.opacity = 1 - k * k;
+      if (f.t >= f.life) continue;
+      f.t += dt; const k = clamp(f.t / f.life, 0, 1);
+      if (!H.fires) FB.add(f.p.x, f.p.y, f.p.z, lerp(f.s0, f.s1, Math.sqrt(k)), f.rot, FIRE_COL, 1 - k * k, 0);
     }
     if (this.playerLightT > 0) { this.playerLightT -= dt; if (this.playerLightT <= 0) this.playerLight.intensity = 0; }
     for (let i = 0; i < 2; i++) if (this.botLightT[i] > 0) { this.botLightT[i] -= dt; if (this.botLightT[i] <= 0) this.botLights[i].intensity = 0; }
     if (this.boomT > 0) { this.boomT -= dt; this.boomLight.intensity *= Math.exp(-9 * dt); if (this.boomT <= 0) { this.boomLight.intensity = 0; this.boomLight.color.setHex(0xffa050); } }
-    for (let i = this.smokes.length - 1; i >= 0; i--) { this.smokes[i].update(dt); if (this.smokes[i].dead) this.smokes.splice(i, 1); }
+    let veil = 0; const e = cam && cam.matrixWorld.elements;
+    for (let i = this.smokes.length - 1; i >= 0; i--) {
+      const s = this.smokes[i]; s.update(dt); if (s.dead) { this.smokes.splice(i, 1); continue; }
+      if (H.smoke) continue;
+      s.draw(SB); if (e) veil = Math.max(veil, s.veilAt(e[12], e[13], e[14]));
+    }
+    this.veil.material.uniforms.opacity.value = 0.9 * veil; this.veil.visible = veil > 0.01;
+    SB.flushSorted(cam); FB.flush();
     this.sparks.update(dt); this.dust.update(dt);
   }
 }

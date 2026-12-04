@@ -56,23 +56,27 @@ const r = await page.evaluate(async ([ns]) => {
   for (let i = 0; i < ns; i++) FX.spawnSmoke(i === 0 ? fwd(0.3) : fwd(4 + i * 3, i % 2 ? 3 : -3), 17);
   for (let i = 0; i < 40; i++) FX.update(0.05);
   FX.explosion(fwd(6, -2)); FX.explosion(fwd(9, 2.5)); FX.explosion(fwd(12, 0)); FX.flashbang(fwd(5, 1)); FX.flashbang(fwd(8, -3));
-  for (let i = 0; i < 30; i++) FX.tracer(fwd(30, (i % 9) - 4, E.y), fwd(2, (i % 5) - 2, E.y - 0.4), 6, 3.5);
+  if (FX.tracer) for (let i = 0; i < 30; i++) FX.tracer(fwd(30, (i % 9) - 4, E.y), fwd(2, (i % 5) - 2, E.y - 0.4), 6, 3.5);
   FX.update(0.12); FX.boomT = 1e9;
-  const vis = (arr) => arr.filter((o) => o.visible);
+  // a group = { n, off(), on() }: objects hidden (sprites, meshes) or — v68k builds, whose particles are drawn in two batches — an Effects.hide switch
+  const NEW = !!FX.smokeBatch, vis = (arr) => arr.filter((o) => o.visible);
+  const objs = (list) => { const o = vis(list); return o.length ? { n: o.length, off: () => o.forEach((x) => (x.visible = false)), on: () => o.forEach((x) => (x.visible = true)) } : null; };
+  const sw = (k, n) => (n ? { n, off: () => { FX.hide[k] = true; FX.update(0); }, on: () => { FX.hide[k] = false; FX.update(0); } } : null);
   const groups = {
-    bots: () => botRoots,
-    smokeAll: () => FX.smokes.flatMap((s) => s.puffs),
-    smokeOnCamera: () => FX.smokes[0] ? FX.smokes[0].puffs : [],
-    smokeTo12: () => FX.smokes.flatMap((s) => s.puffs.slice(12)),
-    boomPuffs: () => FX.puffs.map((f) => f.s), fires: () => FX.fires.map((f) => f.s),
-    points: () => [FX.sparks.points, FX.dust.points], tracers: () => FX.tracers.map((t) => t.mesh), scorch: () => FX.scorches,
+    bots: () => objs(botRoots),
+    smokeAll: () => (NEW ? sw('smoke', FX.smokes.length * 12) : objs(FX.smokes.flatMap((s) => s.puffs))),
+    smokeOnCamera: () => (NEW ? null : objs(FX.smokes[0] ? FX.smokes[0].puffs : [])),
+    smokeTo12: () => (NEW ? null : objs(FX.smokes.flatMap((s) => s.puffs.slice(12)))),
+    boomPuffs: () => (NEW ? sw('puffs', FX.puffs.filter((f) => f.on).length) : objs(FX.puffs.map((f) => f.s))),
+    fires: () => (NEW ? sw('fires', FX.fires.filter((f) => f.t < f.life).length) : objs(FX.fires.map((f) => f.s))),
+    points: () => objs([FX.sparks.points, FX.dust.points]), tracers: () => (FX.tracers ? objs(FX.tracers.map((t) => t.mesh)) : null), scorch: () => objs(FX.scorches),
   };
-  out.heavy = { calls: calls(), ms: await gpu(), sprites: 0 }; M.scene.traverse((o) => { if (o.isSprite && o.visible) out.heavy.sprites++; });
+  out.heavy = { calls: calls(), ms: await gpu(), sprites: NEW ? FX.smokeBatch.drawn + FX.fireBatch.drawn : 0 }; M.scene.traverse((o) => { if (o.isSprite && o.visible) out.heavy.sprites++; });
   out.groups = {};
-  for (const [k, g] of Object.entries(groups)) { const objs = vis(g()); if (!objs.length) continue; objs.forEach((o) => (o.visible = false)); const c0 = calls(); objs.forEach((o) => (o.visible = true));
-    const [dg, dc] = await aba(() => objs.forEach((o) => (o.visible = false)), () => objs.forEach((o) => (o.visible = true))); out.groups[k] = { n: objs.length, gpuSaved: dg, cpuSaved: dc, callsSaved: out.heavy.calls - c0 }; }
-  const allFx = Object.entries(groups).filter(([k]) => !['bots', 'smokeOnCamera', 'smokeTo12'].includes(k)).flatMap(([, g]) => vis(g()));
-  { allFx.forEach((o) => (o.visible = false)); const c0 = calls(); allFx.forEach((o) => (o.visible = true)); const [dg, dc] = await aba(() => allFx.forEach((o) => (o.visible = false)), () => allFx.forEach((o) => (o.visible = true))); out.groups.allFx = { n: allFx.length, gpuSaved: dg, cpuSaved: dc, callsSaved: out.heavy.calls - c0 }; }
+  for (const [k, g] of Object.entries(groups)) { const G = g(); if (!G) continue; G.off(); const c0 = calls(); G.on();
+    const [dg, dc] = await aba(G.off, G.on); out.groups[k] = { n: G.n, gpuSaved: dg, cpuSaved: dc, callsSaved: out.heavy.calls - c0 }; }
+  { const all = Object.entries(groups).filter(([k]) => !['bots', 'smokeOnCamera', 'smokeTo12'].includes(k)).map(([, g]) => g()).filter(Boolean), off = () => all.forEach((G) => G.off()), on = () => all.forEach((G) => G.on());
+    off(); const c0 = calls(); on(); const [dg, dc] = await aba(off, on); out.groups.allFx = { n: all.reduce((a, G) => a + G.n, 0), gpuSaved: dg, cpuSaved: dc, callsSaved: out.heavy.calls - c0 }; }
   // the 4 always-on effect point lights: part of every lit shader whether lit or not (hidden = shaders without them)
   { const L = [FX.playerLight, ...FX.botLights, FX.boomLight]; L.forEach((l) => (l.visible = false)); await gpu(4); L.forEach((l) => (l.visible = true)); await gpu(4);
     const [dg, dc] = await aba(() => L.forEach((l) => (l.visible = false)), () => L.forEach((l) => (l.visible = true)), 3); out.groups.fxLights4 = { n: 4, gpuSaved: dg, cpuSaved: dc }; }

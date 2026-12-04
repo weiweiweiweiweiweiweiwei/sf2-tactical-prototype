@@ -954,14 +954,22 @@ class App {
   /* ------------------------------ line-art weapon icons ------------------------------ */
   // Each gun is rendered side-on with normal colours (orthographic), then edge-filtered on the CPU:
   // silhouette outline (alpha edges) + internal detail lines (normal discontinuities) → white line art on transparent.
+  // v68k only the guns whose model is loaded (v65j: an SF2 gun's model loads with the match that uses it): one that was not threw at
+  // the first of them (`this[key] is not a function`) and every icon after it stayed blank. Those are drawn when their model is in —
+  // Match calls this after loading your loadouts and after each gun its queue loads. A gun that still fails is skipped, not retried.
   makeIcons() {
+    const fail = this.iconFail || (this.iconFail = new Set());
+    const ids = Object.keys(WEAPON_DATABASE).filter((id) => !WEAPON_ICONS[id] && !fail.has(id) && WEAPON_DEFS[id] && gunModelReady(WEAPON_DEFS[id]));
+    if (!ids.length) return;
     const W = 384, H = 128, r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0x000000, 0);
     const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1.3, 1.3, 0.43, -0.43, 0.01, 20); cam.position.set(0, 0, 5);
     scene.overrideMaterial = new THREE.MeshNormalMaterial();
     const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const ctx = c2.getContext('2d', { willReadFrequently: true });
-    for (const id of Object.keys(WEAPON_DATABASE)) {
-      const piv = this.models.preview(WEAPON_DEFS[id]), old = piv.parent; scene.add(piv); piv.rotation.set(0, 0, 0);
+    for (const id of ids) {
+      let piv, old;
+      try { piv = this.models.preview(WEAPON_DEFS[id]); } catch (e) { fail.add(id); console.warn('weapon icon', id, e && e.message); continue; }
+      old = piv.parent; scene.add(piv); piv.rotation.set(0, 0, 0);
       r.render(scene, cam); ctx.clearRect(0, 0, W, H); ctx.drawImage(r.domElement, 0, 0);
       const src = ctx.getImageData(0, 0, W, H), d = src.data, out = ctx.createImageData(W, H), o = out.data, A = (x, y) => d[(y * W + x) * 4 + 3];
       for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
@@ -1425,7 +1433,7 @@ class App {
 try {
   const app = new App();
   window.app = app;
-  window.SF2 = { apexOptic, ensureGunModels, THREE, Settings, MAPS, WEAPON_DEFS, WEAPON_DATABASE, CFG, MODES, RULES, calcDamage, loadoutDefs, LOOK_DEFAULT, resolveLook, CAO, AudioEngine, GUN_PROFILES, triHeight, triBox }; // debug handle for the console
+  window.SF2 = { apexOptic, ensureGunModels, WEAPON_ICONS, THREE, Settings, MAPS, WEAPON_DEFS, WEAPON_DATABASE, CFG, MODES, RULES, calcDamage, loadoutDefs, LOOK_DEFAULT, resolveLook, CAO, AudioEngine, GUN_PROFILES, triHeight, triBox }; // debug handle for the console
   window.SF2net = { Friends, NetHost, NetClient, LoopbackTransport, NetCodec, RoomDirectory, RtcHostTransport, RtcClientTransport, BackgroundTicker, RoomHost, RoomGuest, RoomLink, inviteLink, parseCode, fmtCode, roomCode, roomCfgSafe, ONLINE, host: (room, o = {}) => new NetHost(app, app.match, new LoopbackTransport(room, o)), join: (room, o = {}) => app.netJoin(room, o) }; // v25 tests
   window.__gameReady = true;
   document.getElementById('boot').classList.add('done');

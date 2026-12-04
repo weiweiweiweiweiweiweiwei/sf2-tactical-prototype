@@ -688,7 +688,6 @@ class BotAI {
     const mz = bot.muzzlePos, near = mz.distanceTo(g.camera.position) < 110;
     if (near) {
       if (!def.suppressed) g.effects.worldFlash(mz, def.kind === 'sniper' || def.kind === 'shotgun' ? 0.8 : 0.5);
-      if (def.tracerEvery || def.kind === 'sniper') g.effects.tracer(mz, res.end, 330, 3, 0xffc070);
     }
     g.audio.gunshot(def.sound, mz, def.soundRate, def.sf2Shot ?? def.sf2);
     g.recordShot(bot, mz, res.end, def);
