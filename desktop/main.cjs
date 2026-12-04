@@ -6,6 +6,7 @@
 //   npm start                                 (the published game)
 //   npm start -- --url http://127.0.0.1:8080/  (a local build)
 const { app, BrowserWindow, shell, Menu, dialog } = require('electron');
+const path = require('path');
 
 const GAME = 'https://weiweiweiweiweiweiweiwei.github.io/sf2-tactical-prototype/';
 const ui = process.argv.indexOf('--url'), URL0 = ui > 0 ? process.argv[ui + 1] : GAME;
@@ -20,6 +21,7 @@ function open() {
   Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     width: 1600, height: 900, minWidth: 960, minHeight: 540, backgroundColor: '#000000', title: 'SF2 Tactical', show: false,
+    icon: path.join(__dirname, 'icon.ico'), // the claw mark from the web page's favicon (taskbar / title bar)
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: false },
   });
   win.once('ready-to-show', () => win.show());

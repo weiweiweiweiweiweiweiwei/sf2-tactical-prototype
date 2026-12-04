@@ -172,10 +172,13 @@ class Dec:
         return out
 
 
-def find(p, qual):
-    cls, fn = qual.split('.')
+def find(p, qual):  # Class.Function, or Class.State.Function (a function inside a state, e.g. SFPawn.Dying.BeginState)
+    parts = qual.split('.'); fn = parts[-1]
     for e in p.exports:
-        if e['name'] == fn and p.objname(e['outer']) == cls and p.clsname(e) == 'Function': return e
+        if e['name'] != fn or p.clsname(e) != 'Function' or p.objname(e['outer']) != parts[-2]: continue
+        if len(parts) == 2: return e
+        st = p.exports[e['outer'] - 1] if e['outer'] > 0 else None
+        if st and p.objname(st['outer']) == parts[0]: return e
 
 
 def decompile(p, e):

@@ -57,6 +57,7 @@ class Match {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(Settings.data.fov, innerWidth / innerHeight, 0.05, 600); this.camera.rotation.order = 'YXZ';
     this.collision = new CollisionWorld(); this.physics = new PhysicsWorld(this.scene, this.audio);
+    this.physics.segClear = (a, b) => this.collision.segmentClear(a, b); // (v68l a propped corpse is laid away from the wall it leans on)
     // v68i SF2 bCheckSoundOcclusion: shots behind a wall are muffled. A barrel poking past a crate edge is not "behind" it: the
     // point 0.35 m above the muzzle (the shooter's eyes) counts too.
     const col = this.collision, cam = this.camera, up = new THREE.Vector3();
@@ -911,7 +912,9 @@ class Match {
         this.applyDamage(c, dmg, 'chest', n.owner, def, chest.clone().sub(pos).normalize(), chest, { blast: true });
       }
       const dp = cam.distanceTo(pos);
-      if (dp < 26) { p.shake = Math.max(p.shake, 2.4 * (1 - dp / 26)); if (dp < 8) this.audio.deafen(0.6 * (1 - dp / 8), 2.5); }
+      // v68l SF2's M67 PlayWorldCameraShake: full within 4 m, (1 − (d − 4) / 3)² out to 7 m, nothing beyond (was 26 m, random jitter)
+      if (dp < 7 && p.addShake) p.addShake(dp <= 4 ? 1 : Math.pow(1 - (dp - 4) / 3, 2));
+      if (dp < 8) this.audio.deafen(0.6 * (1 - dp / 8), 2.5);
       this.emitNoise(pos, 70, null, 'blast');
     } else if (def.gtype === 'flash') {
       this.effects.flashbang(pos); this.audio.explosion('flash', pos);

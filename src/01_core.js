@@ -1056,7 +1056,7 @@ const BOT_POOLS = {
 
 // Match rules (state-machine classes live in the match module).
 const RULES = {
-  tdm: { name: '團隊死鬥', desc: '陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）', unit: '分', targets: [500, 1000, 1500, 2500], times: [0], timeUnit: 'min', def: { target: 1000, time: 0 } }, // v45: no time limit
+  tdm: { name: '團隊死鬥', desc: '陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）', unit: '分', targets: [1000, 2500, 5000, 10000], times: [0], timeUnit: 'min', def: { target: 5000, time: 0 } }, // v45: no time limit · v68l SF2's SFBaseTeamDeathGame GoalScore 5000 (user 12-04: rounds ended too soon)
   rounds: { name: '回合殲滅', desc: '陣亡本回合不復活 · 先贏得指定回合數', unit: '勝', targets: [5, 6, 7, 8, 9], times: [600], timeUnit: 'sec', def: { target: 6, time: 600 } }, // v45: SF2 先勝 rounds, 10 min a round
   relic: { name: '奪取戰', desc: '藍隊進攻奪取山丘聖物並運回撤離點 · 紅隊防守 · 回合制', unit: '勝', targets: [5, 6, 7, 8, 9], times: [600], timeUnit: 'sec', def: { target: 6, time: 600 } },
   tower: { name: '佔領模式', desc: 'SF2 原版 · 單一據點，開局 2 分鐘後開放 · 站上據點即佔領，佔領方 60 秒倒數，易手重新計時 · 倒數結束時佔領的一方獲勝 · 10 分鐘時限到看誰佔領', unit: '分', targets: [0], targetText: '倒數結束時佔領', times: [600], timeUnit: 'sec', def: { target: 0, time: 600 } }, // v65z SFCaptureGame
@@ -1164,6 +1164,7 @@ const Settings = {
   data: {
     sens: 2.0, zoomSens: 1.0, volume: 0.8, fov: 75, quality: 'high', hdri: true, adsMode: 'toggle', announcer: true, showFps: true, hipMode: 'precise', killcam: true,
     hitSound: 'sf2', // v38 ESC → 命中音效 (audition list, HIT_SOUNDS); v64e SF2's own by default
+    tdm5k: true, // v68l (Settings.load: an old TDM target of 1000 moves to 5000 once)
     hudStyle: 'minimal', // v19: 'minimal' (SF2) | 'panel' (v5)
     loadouts: DEFAULT_LOADOUTS.map((l) => Object.assign({}, l)), loadoutsApex: DEFAULT_LOADOUTS_APEX.map((l) => Object.assign({}, l)),
     lobby: { map: 5, mode: 'general', rule: 'dom', difficulty: 1, allies: 6, enemies: 6, loadout: 0, opts: { pickup: true, killcam: true, ff: false },
@@ -1180,7 +1181,8 @@ const Settings = {
         for (const [k, r] of Object.entries(RULES)) { const c = lobby.ruleCfg[k]; if (!c || !r.targets.includes(c.target) || !r.times.includes(c.time)) lobby.ruleCfg[k] = Object.assign({}, r.def); }
         const loadouts = Array.isArray(s.loadouts) && s.loadouts.length >= 3 ? s.loadouts.slice(0, 3) : this.data.loadouts; // v45: 5 sets → 3
         const loadoutsApex = Array.isArray(s.loadoutsApex) && s.loadoutsApex.length >= 3 ? s.loadoutsApex.slice(0, 3) : this.data.loadoutsApex;
-        Object.assign(this.data, s); this.data.lobby = lobby; this.data.loadouts = loadouts; this.data.loadoutsApex = loadoutsApex;
+        if (!s.tdm5k && lobby.ruleCfg.tdm && lobby.ruleCfg.tdm.target === 1000) lobby.ruleCfg.tdm.target = 5000; // v68l the old default (1000) moves to SF2's 5000 once; a target picked since stays
+        Object.assign(this.data, s); this.data.tdm5k = true; this.data.lobby = lobby; this.data.loadouts = loadouts; this.data.loadoutsApex = loadoutsApex;
         // v67h each set holds its own guns only (an Apex gun left in an SF2 set from before goes back to the default, and the reverse)
         this.data.loadouts.forEach((l, i) => { if (isApexGun(l.primary)) l.primary = DEFAULT_LOADOUTS[i].primary; if (isApexGun(l.secondary)) l.secondary = DEFAULT_LOADOUTS[i].secondary; });
         this.data.loadoutsApex.forEach((l, i) => { const D = DEFAULT_LOADOUTS_APEX[i];

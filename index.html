@@ -4590,8 +4590,8 @@ var BOT_POOLS = {
   knife: ["knife"]
 };
 var RULES = {
-  tdm: { name: "團隊死鬥", desc: "陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）", unit: "分", targets: [500, 1e3, 1500, 2500], times: [0], timeUnit: "min", def: { target: 1e3, time: 0 } },
-  // v45: no time limit
+  tdm: { name: "團隊死鬥", desc: "陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）", unit: "分", targets: [1e3, 2500, 5e3, 1e4], times: [0], timeUnit: "min", def: { target: 5e3, time: 0 } },
+  // v45: no time limit · v68l SF2's SFBaseTeamDeathGame GoalScore 5000 (user 12-04: rounds ended too soon)
   rounds: { name: "回合殲滅", desc: "陣亡本回合不復活 · 先贏得指定回合數", unit: "勝", targets: [5, 6, 7, 8, 9], times: [600], timeUnit: "sec", def: { target: 6, time: 600 } },
   // v45: SF2 先勝 rounds, 10 min a round
   relic: { name: "奪取戰", desc: "藍隊進攻奪取山丘聖物並運回撤離點 · 紅隊防守 · 回合制", unit: "勝", targets: [5, 6, 7, 8, 9], times: [600], timeUnit: "sec", def: { target: 6, time: 600 } },
@@ -4756,6 +4756,8 @@ var Settings = {
     killcam: true,
     hitSound: "sf2",
     // v38 ESC → 命中音效 (audition list, HIT_SOUNDS); v64e SF2's own by default
+    tdm5k: true,
+    // v68l (Settings.load: an old TDM target of 1000 moves to 5000 once)
     hudStyle: "minimal",
     // v19: 'minimal' (SF2) | 'panel' (v5)
     loadouts: DEFAULT_LOADOUTS.map((l) => Object.assign({}, l)),
@@ -4788,7 +4790,9 @@ var Settings = {
         }
         const loadouts = Array.isArray(s.loadouts) && s.loadouts.length >= 3 ? s.loadouts.slice(0, 3) : this.data.loadouts;
         const loadoutsApex = Array.isArray(s.loadoutsApex) && s.loadoutsApex.length >= 3 ? s.loadoutsApex.slice(0, 3) : this.data.loadoutsApex;
+        if (!s.tdm5k && lobby.ruleCfg.tdm && lobby.ruleCfg.tdm.target === 1e3) lobby.ruleCfg.tdm.target = 5e3;
         Object.assign(this.data, s);
+        this.data.tdm5k = true;
         this.data.lobby = lobby;
         this.data.loadouts = loadouts;
         this.data.loadoutsApex = loadoutsApex;
@@ -10255,8 +10259,16 @@ var PhysicsWorld = class {
       const b = d.body;
       (d.pp || (d.pp = new CANNON.Vec3())).copy(b.position);
       (d.pq || (d.pq = new CANNON.Quaternion())).copy(b.quaternion);
+      if (d.corpse && d.lay) {
+        this._layStep(d, h);
+        continue;
+      }
       if (d.corpse && d.age > 0.5 && d.age < 5) {
         const q = b.quaternion, upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+        if (d.age > 1.2 && upY > 0.45) {
+          this._layStart(d);
+          continue;
+        }
         if (upY > 0.75) {
           d.shove = (d.shove || 0) + h;
           const f = d.shove % (2 / 3) < 1 / 3 ? 1 : -1;
@@ -10270,6 +10282,44 @@ var PhysicsWorld = class {
     }
     this.world.step(h);
     this._terrainContacts();
+  }
+  // v68l lay a propped body flat in 0.35 s: rotated about its own feet-to-head axis' tilt so the head goes the way it leans — or the other
+  // way if a wall is there (segClear, set by the match: the collision world) — and lowered onto what its lowest point rests on
+  _layStart(d) {
+    const b = d.body, q = b.quaternion, up = q.vmult(new CANNON.Vec3(0, 1, 0)), lean = new THREE.Vector3(up.x, 0, up.z);
+    if (lean.lengthSq() < 1e-4) lean.set(d.fallDir.x, 0, d.fallDir.z);
+    lean.normalize();
+    const c = new THREE.Vector3(b.position.x, b.position.y + 0.3, b.position.z);
+    if (this.segClear && !this.segClear(c, c.clone().addScaledVector(lean, 1.6)) && this.segClear(c, c.clone().addScaledVector(lean, -1.6))) lean.negate();
+    let low = Infinity;
+    const r = new CANNON.Vec3(), H = d.hull || [-1, 1].flatMap((x) => [-1, 1].flatMap((y2) => [-1, 1].map((z) => new CANNON.Vec3(x * 0.26, y2 * 0.88, z * 0.2))));
+    for (const p of H) {
+      q.vmult(p, r);
+      low = Math.min(low, b.position.y + r.y);
+    }
+    const T = this.terrain || this.triGround, fl = T ? T.heightAt(b.position.x, b.position.z, b.position.y + 0.3) : -Infinity;
+    const y = Math.max(low, fl > -1e8 ? fl : low) + 0.2, q0 = new THREE.Quaternion(q.x, q.y, q.z, q.w), u = new THREE.Vector3(up.x, up.y, up.z).normalize();
+    const q1 = new THREE.Quaternion().setFromUnitVectors(u, lean).multiply(q0);
+    d.lay = { t: 0, p0: new THREE.Vector3(b.position.x, b.position.y, b.position.z), p1: new THREE.Vector3(b.position.x + lean.x * 0.45, y, b.position.z + lean.z * 0.45), q0, q1 };
+    b.type = CANNON.Body.KINEMATIC;
+    b.mass = 0;
+    b.updateMassProperties();
+    b.velocity.set(0, 0, 0);
+    b.angularVelocity.set(0, 0, 0);
+  }
+  _layStep(d, h) {
+    const L = d.lay, b = d.body;
+    L.t = Math.min(1, L.t + h / 0.35);
+    const k = L.t * L.t * (3 - 2 * L.t), p = TMP_V4.lerpVectors(L.p0, L.p1, k), q = L.q || (L.q = new THREE.Quaternion());
+    q.slerpQuaternions(L.q0, L.q1, k);
+    b.position.set(p.x, p.y, p.z);
+    b.quaternion.set(q.x, q.y, q.z, q.w);
+    if (L.t >= 1) {
+      d.lay = null;
+      d.laid = true;
+      b.type = CANNON.Body.STATIC;
+      b.sleep();
+    }
   }
   // every frame: ages, sinking, and the meshes drawn at alpha (0–1) between the previous and the last fixed step
   sync(dt, alpha) {
@@ -23162,6 +23212,7 @@ var FALL_V0 = 12.5;
 var SF2_G = 9.7;
 var FALL_SAFE = FALL_V0 * FALL_V0 / (2 * SF2_G);
 var STOMP_PCT = 5;
+var SHAKE = { p: 300 / 65536 * Math.PI * 2, pf: 90, y: 100 / 65536 * Math.PI * 2, yf: 40, r: 200 / 65536 * Math.PI * 2, rf: 75 };
 var Combatant = class {
   static {
     __name(this, "Combatant");
@@ -23467,7 +23518,7 @@ var Player = class extends Human {
     this.recoilTP = 0;
     this.recoilTY = 0;
     this.recoilDecT = 0;
-    this.shake = 0;
+    this.shakes = [];
     this.eyeH = CFG.player.eye;
     this.streak = 0;
     this.multi = 0;
@@ -23506,10 +23557,22 @@ var Player = class extends Human {
   }
   applyView() {
     const cam = this.game.camera;
-    const sh = this.shake > 0 ? this.shake : 0;
-    this._euler.set(this.pitch + this.recoilPitch + this.punch + (sh ? rand(-sh, sh) * 0.02 : 0), this.yaw + this.recoilYaw + (sh ? rand(-sh, sh) * 0.02 : 0), this.slideK * 0.075, "YXZ");
+    let sp = 0, sy = 0, sr = 0;
+    for (const s of this.shakes) {
+      const b = s.k * Math.min(1, s.t / 0.1, (1 - s.t) / 0.1);
+      sp += b * SHAKE.p * Math.sin(SHAKE.pf * s.t + s.ph[0]);
+      sy += b * SHAKE.y * Math.sin(SHAKE.yf * s.t + s.ph[1]);
+      sr += b * SHAKE.r * Math.sin(SHAKE.rf * s.t + s.ph[2]);
+    }
+    this._euler.set(this.pitch + this.recoilPitch + this.punch + sp, this.yaw + this.recoilYaw + sy, this.slideK * 0.075 + sr, "YXZ");
     cam.quaternion.setFromEuler(this._euler);
     cam.updateMatrixWorld();
+  }
+  // v68l a grenade's camera shake at this scale (0–1, Match: SF2's 4 m inner / 7 m outer radius, falloff²); several add up like UE3's
+  addShake(k) {
+    if (!(k > 0)) return;
+    if (this.shakes.length >= 4) this.shakes.shift();
+    this.shakes.push({ t: 0, k, ph: [rand(0, 6.283), rand(0, 6.283), rand(0, 6.283)] });
   }
   // TRUE CAMERA RECOIL: every shot rotates the CAMERA (pitch/yaw offset) — the crosshair never leaves the screen
   // centre, the whole world kicks up. The camera snaps to the kick in ~25 ms; while the trigger is held nothing
@@ -23556,7 +23619,7 @@ var Player = class extends Human {
     this.punchV += (-this.punch * 160 - this.punchV * 16) * dt;
     this.punch += this.punchV * dt;
     this.fovPunch = damp(this.fovPunch, 0, 10, dt);
-    this.shake = Math.max(0, this.shake - dt * 2.5);
+    for (let i = this.shakes.length - 1; i >= 0; i--) if ((this.shakes[i].t += dt) >= 1) this.shakes.splice(i, 1);
     this.eyeH = damp(this.eyeH, this.motor.crouching ? CFG.player.crouchEye - (this.slideT > 0 ? 0.12 : 0) : CFG.player.eye, 16, dt);
     this.slideK = damp(this.slideK, this.slideT > 0 ? 1 : 0, 10, dt);
     this.mantleK = damp(this.mantleK, this.mantleT > 0 ? 1 : 0, 18, dt);
@@ -23643,7 +23706,7 @@ var Player = class extends Human {
     this.resetRecoil();
     this.punch = 0;
     this.punchV = 0;
-    this.shake = 0;
+    this.shakes.length = 0;
     this.slideT = 0;
     this.slideK = 0;
     this.mantleT = 0;
@@ -27585,6 +27648,7 @@ var Match = class _Match {
     this.camera.rotation.order = "YXZ";
     this.collision = new CollisionWorld();
     this.physics = new PhysicsWorld(this.scene, this.audio);
+    this.physics.segClear = (a, b) => this.collision.segmentClear(a, b);
     const col = this.collision, cam = this.camera, up = new THREE.Vector3();
     this.audio.occluder = (p) => !col.segmentClear(cam.position, p) && !col.segmentClear(cam.position, up.set(p.x, p.y + 0.35, p.z));
     this.builder = new MapBuilder(this, def);
@@ -28894,10 +28958,8 @@ var Match = class _Match {
         this.applyDamage(c, dmg, "chest", n.owner, def, chest.clone().sub(pos).normalize(), chest, { blast: true });
       }
       const dp = cam.distanceTo(pos);
-      if (dp < 26) {
-        p.shake = Math.max(p.shake, 2.4 * (1 - dp / 26));
-        if (dp < 8) this.audio.deafen(0.6 * (1 - dp / 8), 2.5);
-      }
+      if (dp < 7 && p.addShake) p.addShake(dp <= 4 ? 1 : Math.pow(1 - (dp - 4) / 3, 2));
+      if (dp < 8) this.audio.deafen(0.6 * (1 - dp / 8), 2.5);
       this.emitNoise(pos, 70, null, "blast");
     } else if (def.gtype === "flash") {
       this.effects.flashbang(pos);

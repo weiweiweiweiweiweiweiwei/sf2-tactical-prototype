@@ -221,8 +221,12 @@ class PhysicsWorld {
     for (const d of this.dynamics) {
       if (d.removed || d.sinking || !d.mesh) continue;
       const b = d.body; (d.pp || (d.pp = new CANNON.Vec3())).copy(b.position); (d.pq || (d.pq = new CANNON.Quaternion())).copy(b.quaternion);
+      if (d.corpse && d.lay) { this._layStep(d, h); continue; } // v68l being laid flat (kinematic, see _layStart)
       if (d.corpse && d.age > 0.5 && d.age < 5) { // never leave a body standing: still upright after 0.5 s → shove the shoulders over
         const q = b.quaternion, upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+        // v68l still not lying after 1.2 s (more upright than ~27° off the floor): propped on a sill / crate / wall — on the triangle maps a
+        // body meets floors only, so it leant there half-standing and was taken for a live enemy (user 12-04) → laid flat
+        if (d.age > 1.2 && upY > 0.45) { this._layStart(d); continue; }
         if (upY > 0.75) {
           d.shove = (d.shove || 0) + h; const f = d.shove % (2 / 3) < 1 / 3 ? 1 : -1; // alternate direction (every 1/3 s) in case a wall blocks one side (v63g: by time, not steps)
           const top = this._top || (this._top = new CANNON.Vec3()), imp = this._shv || (this._shv = new CANNON.Vec3());
@@ -233,6 +237,27 @@ class PhysicsWorld {
     }
     this.world.step(h);
     this._terrainContacts();
+  }
+
+  // v68l lay a propped body flat in 0.35 s: rotated about its own feet-to-head axis' tilt so the head goes the way it leans — or the other
+  // way if a wall is there (segClear, set by the match: the collision world) — and lowered onto what its lowest point rests on
+  _layStart(d) {
+    const b = d.body, q = b.quaternion, up = q.vmult(new CANNON.Vec3(0, 1, 0)), lean = new THREE.Vector3(up.x, 0, up.z);
+    if (lean.lengthSq() < 1e-4) lean.set(d.fallDir.x, 0, d.fallDir.z); lean.normalize();
+    const c = new THREE.Vector3(b.position.x, b.position.y + 0.3, b.position.z);
+    if (this.segClear && !this.segClear(c, c.clone().addScaledVector(lean, 1.6)) && this.segClear(c, c.clone().addScaledVector(lean, -1.6))) lean.negate();
+    let low = Infinity; const r = new CANNON.Vec3(), H = d.hull || [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => new CANNON.Vec3(x * 0.26, y * 0.88, z * 0.2))));
+    for (const p of H) { q.vmult(p, r); low = Math.min(low, b.position.y + r.y); }
+    const T = this.terrain || this.triGround, fl = T ? T.heightAt(b.position.x, b.position.z, b.position.y + 0.3) : -Infinity;
+    const y = Math.max(low, fl > -1e8 ? fl : low) + 0.2, q0 = new THREE.Quaternion(q.x, q.y, q.z, q.w), u = new THREE.Vector3(up.x, up.y, up.z).normalize();
+    const q1 = new THREE.Quaternion().setFromUnitVectors(u, lean).multiply(q0);
+    d.lay = { t: 0, p0: new THREE.Vector3(b.position.x, b.position.y, b.position.z), p1: new THREE.Vector3(b.position.x + lean.x * 0.45, y, b.position.z + lean.z * 0.45), q0, q1 };
+    b.type = CANNON.Body.KINEMATIC; b.mass = 0; b.updateMassProperties(); b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0);
+  }
+  _layStep(d, h) {
+    const L = d.lay, b = d.body; L.t = Math.min(1, L.t + h / 0.35); const k = L.t * L.t * (3 - 2 * L.t), p = TMP_V4.lerpVectors(L.p0, L.p1, k), q = L.q || (L.q = new THREE.Quaternion());
+    q.slerpQuaternions(L.q0, L.q1, k); b.position.set(p.x, p.y, p.z); b.quaternion.set(q.x, q.y, q.z, q.w);
+    if (L.t >= 1) { d.lay = null; d.laid = true; b.type = CANNON.Body.STATIC; b.sleep(); }
   }
 
   // every frame: ages, sinking, and the meshes drawn at alpha (0–1) between the previous and the last fixed step

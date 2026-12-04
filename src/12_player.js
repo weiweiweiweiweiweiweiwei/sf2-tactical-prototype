@@ -5,6 +5,8 @@ import { BTN } from './12b_cmd.js';
 // on SF2's landing speed V — MaxFallSpeed 1250 UU/s, SF2's gravity 970 UU/s² — so from an 8.05 m drop, 100 (death) at 32.2 m. Our gravity
 // differs (20), so the drop's height is carried over: V = √(2 × 9.7 × h). Landing on someone (SFPawn.Landed): no damage to you, theirs × 5.
 const RELOAD_MOVE = 0.8, FALL_V0 = 12.5, SF2_G = 9.7, FALL_SAFE = FALL_V0 * FALL_V0 / (2 * SF2_G), STOMP_PCT = 5;
+// v68l SF2 M67 CameraShake (SFGameContent: RotOscillation pitch 300 / yaw 100 / roll 200 rotator units at 90 / 40 / 75 rad/s, 1 s; flashbang none)
+const SHAKE = { p: 300 / 65536 * Math.PI * 2, pf: 90, y: 100 / 65536 * Math.PI * 2, yf: 40, r: 200 / 65536 * Math.PI * 2, rf: 75 };
 
 /* =====================================================================
    COMBATANT — shared by the player and every bot: motor, 6-zone
@@ -187,7 +189,7 @@ class Human extends Combatant {
 class Player extends Human {
   constructor(game) {
     super(game, 'alpha', 'YOU', true);
-    this.recoilPitch = 0; this.recoilYaw = 0; this.recoilHold = 0; this.recoilTP = 0; this.recoilTY = 0; this.recoilDecT = 0; this.shake = 0;
+    this.recoilPitch = 0; this.recoilYaw = 0; this.recoilHold = 0; this.recoilTP = 0; this.recoilTY = 0; this.recoilDecT = 0; this.shakes = [];
     this.eyeH = CFG.player.eye;
     this.streak = 0; this.multi = 0; this.lastKillT = -10; this.killer = null; this.spectating = null; this.deathT = 0;
     this.renderPos = new THREE.Vector3();
@@ -215,10 +217,14 @@ class Player extends Human {
 
   applyView() {
     const cam = this.game.camera;
-    const sh = this.shake > 0 ? this.shake : 0;
-    this._euler.set(this.pitch + this.recoilPitch + this.punch + (sh ? rand(-sh, sh) * 0.02 : 0), this.yaw + this.recoilYaw + (sh ? rand(-sh, sh) * 0.02 : 0), this.slideK * 0.075, 'YXZ');
+    let sp = 0, sy = 0, sr = 0; // v68l SF2's grenade CameraShake (SFProj_FragGrenade M67): sine oscillators, 1 s, 0.1 s blend in / out
+    for (const s of this.shakes) { const b = s.k * Math.min(1, s.t / 0.1, (1 - s.t) / 0.1); sp += b * SHAKE.p * Math.sin(SHAKE.pf * s.t + s.ph[0]); sy += b * SHAKE.y * Math.sin(SHAKE.yf * s.t + s.ph[1]); sr += b * SHAKE.r * Math.sin(SHAKE.rf * s.t + s.ph[2]); }
+    this._euler.set(this.pitch + this.recoilPitch + this.punch + sp, this.yaw + this.recoilYaw + sy, this.slideK * 0.075 + sr, 'YXZ');
     cam.quaternion.setFromEuler(this._euler); cam.updateMatrixWorld();
   }
+
+  // v68l a grenade's camera shake at this scale (0–1, Match: SF2's 4 m inner / 7 m outer radius, falloff²); several add up like UE3's
+  addShake(k) { if (!(k > 0)) return; if (this.shakes.length >= 4) this.shakes.shift(); this.shakes.push({ t: 0, k, ph: [rand(0, 6.283), rand(0, 6.283), rand(0, 6.283)] }); }
 
   // TRUE CAMERA RECOIL: every shot rotates the CAMERA (pitch/yaw offset) — the crosshair never leaves the screen
   // centre, the whole world kicks up. The camera snaps to the kick in ~25 ms; while the trigger is held nothing
@@ -238,7 +244,8 @@ class Player extends Human {
     if (sf) { const st = sf.vertInc / 182.04 * D2R * dt; this.recoilPitch += clamp(this.recoilTP - this.recoilPitch, -st, st); this.recoilYaw += clamp(this.recoilTY - this.recoilYaw, -st, st); } // the view swings to the kick at vertInc (rotator units/s)
     else { this.recoilPitch = damp(this.recoilPitch, this.recoilTP, 42, dt); this.recoilYaw = damp(this.recoilYaw, this.recoilTY, 42, dt); }
     this.punchV += (-this.punch * 160 - this.punchV * 16) * dt; this.punch += this.punchV * dt;
-    this.fovPunch = damp(this.fovPunch, 0, 10, dt); this.shake = Math.max(0, this.shake - dt * 2.5);
+    this.fovPunch = damp(this.fovPunch, 0, 10, dt);
+    for (let i = this.shakes.length - 1; i >= 0; i--) if ((this.shakes[i].t += dt) >= 1) this.shakes.splice(i, 1);
     this.eyeH = damp(this.eyeH, this.motor.crouching ? CFG.player.crouchEye - (this.slideT > 0 ? 0.12 : 0) : CFG.player.eye, 16, dt);
     this.slideK = damp(this.slideK, this.slideT > 0 ? 1 : 0, 10, dt);
     this.mantleK = damp(this.mantleK, this.mantleT > 0 ? 1 : 0, 18, dt);
@@ -300,7 +307,7 @@ class Player extends Human {
     g.nextSpawnLoadoutIndex = null;
     this.setSpectate(null);
     this.motor.teleport(point); this.life = (this.life || 0) + 1;
-    this.yaw = yaw; this.pitch = 0; this.resetRecoil(); this.punch = 0; this.punchV = 0; this.shake = 0; this.slideT = 0; this.slideK = 0; this.mantleT = 0; this.mantleK = 0;
+    this.yaw = yaw; this.pitch = 0; this.resetRecoil(); this.punch = 0; this.punchV = 0; this.shakes.length = 0; this.slideT = 0; this.slideK = 0; this.mantleT = 0; this.mantleK = 0;
     this.hp = 100; this.alive = true; this.spawnProtect = CFG.spawnProtect; this.eyeH = CFG.player.eye; this.killer = null; this.carrying = false;
     this.damageLog.clear(); g.refit(this);
     this.game.weapons.resetLoadout(); this.game.app.hud.setWeapon(this.game.weapons);
