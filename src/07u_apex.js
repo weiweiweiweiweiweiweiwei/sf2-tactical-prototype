@@ -29,7 +29,7 @@ async function apexPack(id, dir) {
 // v68a KTX2 (Basis) textures, tools/sf2_ktx2.mjs: transcoded in workers to whatever the GPU keeps compressed (BC7 / BC1-3 on
 // desktops, ETC / ASTC on phones). One loader for the page (its workers stay warm); it needs the renderer to know the formats.
 let ktx2R = null, ktx2L = null;
-const setKTX2Renderer = (r) => { ktx2R = r; };
+const setKTX2Renderer = (r) => { ktx2R = r; }, sharedRenderer = () => ktx2R; // (v68n also the SF2 atlas build, 07x)
 function ktx2Loader() {
   if (!ktx2L && ktx2R) ktx2L = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/basis/').detectSupport(ktx2R);
   return ktx2L;
@@ -44,4 +44,4 @@ async function apexGLTF(buf) {
   try { return await L.parseAsync(buf, ''); } finally { D.dispose(); }
 }
 
-export { apexGLTF, apexPack, setKTX2Renderer, ktx2Texture };
+export { apexGLTF, apexPack, setKTX2Renderer, sharedRenderer, ktx2Texture };

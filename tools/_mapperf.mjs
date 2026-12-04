@@ -8,7 +8,7 @@
 //   noshad  map casts no sun shadow (the shadow map is redrawn every frame)
 //   half    every second map mesh hidden — half the draw calls / triangles
 //   lam     every map material a MeshLambertMaterial with only its colour texture · nonorm  the real materials minus normal / roughness / AO maps
-//   node tools/_mapperf.mjs [maps=warehouse,ryokan,skycity,sf2_desertcamp,…] [nvidia|intel] [seconds=20] [allies=8] [enemies=8]      FILE=tools/out/x.html (another build)  SEED=n (Math.random seeded: the same spawns for both)
+//   node tools/_mapperf.mjs [maps=warehouse,ryokan,skycity,sf2_desertcamp,…] [nvidia|intel] [seconds=20] [allies=8] [enemies=8]      FILE=tools/out/x.html (another build)  SEED=n (Math.random seeded: the same spawns for both)  DEF='{"atlasCell":128}' (def fields)
 import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 const ROOT = process.cwd(), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.json': 'application/json', '.ktx2': 'application/octet-stream', '.wasm': 'application/wasm' };
 const srv = http.createServer((q, s) => { let u = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (u === '/__cmp.html' && process.env.FILE) u = '/' + process.env.FILE; const p = path.join(ROOT, u); if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); s.end(); return; } s.writeHead(200, { 'Content-Type': T[path.extname(p).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(p).pipe(s); });
@@ -29,12 +29,12 @@ for (const map of MAPS.split(',')) {
   if (process.env.SEED) await page.addInitScript((seed) => { let a = seed >>> 0; Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }, +process.env.SEED); // (v68m the same spawns / fight for two builds)
   page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 160)));
   await page.goto(`http://127.0.0.1:${srv.address().port}/${process.env.FILE ? '__cmp.html' : 'index.html'}`); await page.waitForFunction(() => window.app && window.SF2);
-  const r = await page.evaluate(async ([map, sec, al, en]) => {
+  const r = await page.evaluate(async ([map, sec, al, en, DEFX]) => {
     const S = SF2.Settings.data, THREE = SF2.THREE; S.quality = 'high';
     const idx = SF2.MAPS.findIndex((x) => x.id === map); if (idx < 0) return { err: 'no map ' + map };
     Object.assign(S.lobby, { map: idx, rule: 'tdm', allies: +al, enemies: +en });
     // tag what the map build puts in the scene: from def.build until the lighting (the first HemisphereLight) is added
-    const def = SF2.MAPS[idx], ob = def.build, mapRoots = new Set(); let on = false;
+    const def = SF2.MAPS[idx], ob = def.build, mapRoots = new Set(); let on = false; if (DEFX) Object.assign(def, DEFX);
     def.build = function (...x) { on = true; return ob.apply(this, x); };
     const oadd = THREE.Object3D.prototype.add;
     THREE.Object3D.prototype.add = function (...objs) { if (this.isScene && on) for (const o of objs) { if (o.isHemisphereLight) on = false; else mapRoots.add(o); } return oadd.apply(this, objs); };
@@ -42,7 +42,7 @@ for (const map of MAPS.split(',')) {
     def.build = ob; THREE.Object3D.prototype.add = oadd;
     const M = app.match, P = M.player, R = app.post.r, E = new THREE.Vector3(), VV = new THREE.Vector3();
     while (/count|pre|wait|freeze|load/i.test(String(M.phase))) await new Promise((ok) => setTimeout(ok, 200));
-    app.state = 'playing'; app.post.setScale && app.post.setScale(1); app.post.setScale = () => {};
+    app.state = 'playing'; app.post.scale = 0; app.post.setScale(1); app.post.setScale = () => {}; // (scale 0 first: setScale skips a change under 0.02)
     // CPU split: every FrameProfiler.add summed per frame
     const sum = {}; const PR = M.prof; if (PR) { const oa = PR.add.bind(PR); PR.add = (k, ms) => { sum[k] = (sum[k] || 0) + ms; return oa(k, ms); }; }
     const dts = []; let calls = 0, tris = 0, n = 0; R.info.autoReset = false;
@@ -88,7 +88,7 @@ for (const map of MAPS.split(',')) {
     frozen.base2 = time();
     const geos = new Set(mapMeshes.map((x) => x.geometry));
     return { map, load, live, frozen, mapMeshes: mapMeshes.length, mapKtris: Math.round(mtris / 1000), geos: geos.size, mats: mats0.size, kinds, preset: S.quality, gpu: app.gpuShort };
-  }, [map, +SEC, AL, EN]).catch((e) => ({ map, err: String(e).slice(0, 200) }));
+  }, [map, +SEC, AL, EN, process.env.DEF ? JSON.parse(process.env.DEF) : null]).catch((e) => ({ map, err: String(e).slice(0, 200) }));
   console.log(JSON.stringify(r)); rows.push(r); await b.close();
 }
 console.log('\nmap               load s | live fps p50 p95 p99 >33ms calls ktri | cpu tick ai sim render | frozen cpu/all ms: base   nomap   flat   noshad  half    lam     nonorm  base2 | map meshes ktri mats');

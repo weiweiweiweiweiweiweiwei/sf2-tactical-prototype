@@ -1,7 +1,7 @@
 import { b64bytes, THREE } from './01_core.js';
 import { TRI_SURFACES, TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
-import { apexGLTF } from './07u_apex.js';
+import { apexGLTF, sharedRenderer } from './07u_apex.js';
 import { TriGround } from './07w_skulltown.js';
 /* =====================================================================
    v65o SPECIAL FORCE 2'S OWN MAPS (user 10-29: every regular SF2 map) — built from the user's install by tools/sf2_map_build.mjs:
@@ -116,55 +116,193 @@ const SF2_LMD = `#include <lights_fragment_maps>
 	vec3 sf2L = sf2nac * dot( sf2mx, sf2d * sf2d ) * sf2LmK;
 	if ( sf2Cap > 0.0 ) sf2L /= 1.0 + sf2L / sf2Cap; // v66e def.lmCap: a bake far above the rest rolls off (Cannon's capture room, scale 7-10)
 	irradiance += sf2L;`;
-function sf2Merge(list, sheets, def) {
+// v68n the bake's hook on a map material: the light sheets (or an atlas page) and the per-vertex light, SF2_LMD in place of three's own
+// light maps; arr: the material's colour comes from a CompressedArrayTexture layer (atUv = uv + layer) in place of map
+function sf2LmdHook(mat, sN, sM, def, arr = null) {
+  const k = (def.lmK ?? Math.PI) * 1.2;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.sf2Nac = { value: sN }; sh.uniforms.sf2Max = { value: sM }; sh.uniforms.sf2LmK = { value: k }; sh.uniforms.sf2Cap = { value: def.lmCap || 0 }; if (arr) sh.uniforms.sf2Arr = { value: arr };
+    sh.vertexShader = 'attribute vec2 lmUv;\nattribute vec3 lmN;\nattribute vec3 lmM;\nattribute float lmT;\nvarying vec2 vLmUv;\nvarying vec3 vLmN;\nvarying vec3 vLmM;\nvarying float vLmT;\n' + (arr ? SF2_AT_V : '')
+      + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvLmUv = lmUv; vLmN = lmN; vLmM = lmM; vLmT = lmT;' + (arr ? ' vAtUv = atUv;' : ''));
+    sh.fragmentShader = 'uniform sampler2D sf2Nac;\nuniform sampler2D sf2Max;\nuniform float sf2LmK;\nuniform float sf2Cap;\nvarying vec2 vLmUv;\nvarying vec3 vLmN;\nvarying vec3 vLmM;\nvarying float vLmT;\n' + (arr ? SF2_AT_F : '')
+      + sh.fragmentShader.replace('#include <lights_fragment_maps>', SF2_LMD).replace('#include <map_fragment>', arr ? SF2_AT_MAP : '#include <map_fragment>');
+  };
+  mat.customProgramCacheKey = () => (arr ? 'sf2lmdA' : 'sf2lmd');
+}
+const SF2_AT_V = 'attribute vec3 atUv;\nvarying vec3 vAtUv;\n', SF2_AT_F = 'uniform sampler2DArray sf2Arr;\nvarying vec3 vAtUv;\n', SF2_AT_MAP = 'diffuseColor *= texture( sf2Arr, vAtUv );';
+// v68n a placement's size corner to corner, and its centre (world)
+function sf2Big(m, src) { const g = src.geometry; if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox.getSize(SF2_SZ).multiply(SF2_SC.set(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z))).length(); }
+// A (v68n): the map's atlas — list is one group of sf2AtlasGroups (one array, alpha cut, shadow, page, square), mats(e) its material
+function sf2Merge(list, sheets, def, A = null, mats = null) {
   const lit = Object.keys(sheets).length > 0, m0 = list[0].m, tex = list[0].L.tex, tmax = list[0].L.max;
   let nv = 0, ni = 0; for (const { src } of list) { const g = src.geometry; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
-  const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), LU = new Float32Array(nv * 2), LN = new Float32Array(nv * 3), LM = new Float32Array(nv * 3), LT = new Float32Array(nv), I = new Uint32Array(ni);
+  const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * (A ? 3 : 2)), LU = new Float32Array(nv * 2), LN = new Float32Array(nv * 3), LM = new Float32Array(nv * 3), LT = new Float32Array(nv), I = new Uint32Array(ni);
+  const C = A ? new Uint16Array(nv * 3) : null; // (v68n the material's colour, linear, a vertex colour: one material for every map of an array)
   const v = new THREE.Vector3(), nm = new THREE.Matrix3(), fb = def.lmFallback || [0.25, 0.25, 0.25];
   let vo = 0, io = 0;
-  for (const { m, src, L } of list) {
+  for (const { m, src, L, at, lr } of list) {
     const g = src.geometry, gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv, g1 = g.attributes.uv1, n = gp.count, flip = m.matrix.determinant() < 0;
+    const tc = C && m.material.color, tr = tc && Math.round(Math.min(1, tc.r) * 65535), tg = tc && Math.round(Math.min(1, tc.g) * 65535), tb = tc && Math.round(Math.min(1, tc.b) * 65535);
     nm.getNormalMatrix(m.matrix);
     for (let i = 0; i < n; i++) {
       const j = vo + i;
       v.fromBufferAttribute(gp, i).applyMatrix4(m.matrix); P[j * 3] = v.x; P[j * 3 + 1] = v.y; P[j * 3 + 2] = v.z;
       if (gn) { v.fromBufferAttribute(gn, i).applyMatrix3(nm).normalize(); N[j * 3] = v.x; N[j * 3 + 1] = v.y; N[j * 3 + 2] = v.z; }
-      if (gu) { U[j * 2] = gu.getX(i); U[j * 2 + 1] = gu.getY(i); }
-      if (L.tex && g1) {
-        const x = g1.getX(i), y = g1.getY(i); LU[j * 2] = L.cs ? x * L.cs[0] + L.cb[0] : x; LU[j * 2 + 1] = L.cs ? y * L.cs[1] + L.cb[1] : y; LT[j] = 1;
+      if (A) { if (gu) { U[j * 3] = gu.getX(i); U[j * 3 + 1] = gu.getY(i); } U[j * 3 + 2] = at.layer; C[j * 3] = tr; C[j * 3 + 1] = tg; C[j * 3 + 2] = tb; }
+      else if (gu) { U[j * 2] = gu.getX(i); U[j * 2 + 1] = gu.getY(i); }
+      if (L.tex && g1 && A && !lr) for (let c = 0; c < 3; c++) { LN[j * 3 + c] = L.ns[c]; LM[j * 3 + c] = L.ms[c]; } // (its sheets not loaded: the white SF2_WHITE gave)
+      else if (L.tex && g1) {
+        let x = g1.getX(i), y = g1.getY(i); if (L.cs) { x = x * L.cs[0] + L.cb[0]; y = y * L.cs[1] + L.cb[1]; }
+        if (lr) { x = lr.x + x * lr.w; y = lr.y + y * lr.h; } // (v68n its sheets' rect on the atlas page)
+        LU[j * 2] = x; LU[j * 2 + 1] = y; LT[j] = 1;
         for (let c = 0; c < 3; c++) { LN[j * 3 + c] = L.ns[c]; LM[j * 3 + c] = L.ms[c]; }
       } else if (L.v) { const q = (L.off + i) * 8, V = L.v; // (B, G, R, A ×2)
         LN[j * 3] = V[q + 2] / 255 * L.ns[0]; LN[j * 3 + 1] = V[q + 1] / 255 * L.ns[1]; LN[j * 3 + 2] = V[q] / 255 * L.ns[2];
         LM[j * 3] = V[q + 6] / 255 * L.ms[0]; LM[j * 3 + 1] = V[q + 5] / 255 * L.ms[1]; LM[j * 3 + 2] = V[q + 4] / 255 * L.ms[2];
       } else for (let c = 0; c < 3; c++) { LN[j * 3 + c] = fb[c]; LM[j * 3 + c] = 1; } // (no bake: a flat mean light)
     }
-    const gi = g.index, cnt = gi ? gi.count : n, at = (k) => vo + (gi ? gi.getX(k) : k);
-    for (let k = 0; k + 2 < cnt; k += 3) { I[io++] = at(k); I[io++] = at(flip ? k + 2 : k + 1); I[io++] = at(flip ? k + 1 : k + 2); } // (a mirrored placement wound back, so its faces front the right way)
+    const gi = g.index, cnt = gi ? gi.count : n, ix = (k) => vo + (gi ? gi.getX(k) : k);
+    for (let k = 0; k + 2 < cnt; k += 3) { I[io++] = ix(k); I[io++] = ix(flip ? k + 2 : k + 1); I[io++] = ix(flip ? k + 1 : k + 2); } // (a mirrored placement wound back, so its faces front the right way)
     vo += n;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  if (A) { geo.setAttribute('atUv', new THREE.BufferAttribute(U, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3, true)); } else geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
   geo.setAttribute('lmUv', new THREE.BufferAttribute(LU, 2)); geo.setAttribute('lmN', new THREE.BufferAttribute(LN, 3)); geo.setAttribute('lmM', new THREE.BufferAttribute(LM, 3)); geo.setAttribute('lmT', new THREE.BufferAttribute(LT, 1));
   geo.setIndex(new THREE.BufferAttribute(I, 1)); geo.computeBoundingSphere(); geo.computeBoundingBox();
   let mat = m0.material;
-  if (lit) {
+  if (A) mat = mats(list[0]);
+  else if (lit) {
     mat = sf2Lite(mat); // (v68m Lambert: no normal map — v65z flipped UE3's DirectX-style ones — no sky probe)
-    const sN = (tex && sheets[tex]) || SF2_WHITE, sM = (tmax && sheets[tmax]) || SF2_WHITE, k = (def.lmK ?? Math.PI) * 1.2;
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.sf2Nac = { value: sN }; sh.uniforms.sf2Max = { value: sM }; sh.uniforms.sf2LmK = { value: k }; sh.uniforms.sf2Cap = { value: def.lmCap || 0 };
-      sh.vertexShader = 'attribute vec2 lmUv;\nattribute vec3 lmN;\nattribute vec3 lmM;\nattribute float lmT;\nvarying vec2 vLmUv;\nvarying vec3 vLmN;\nvarying vec3 vLmM;\nvarying float vLmT;\n'
-        + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvLmUv = lmUv; vLmN = lmN; vLmM = lmM; vLmT = lmT;');
-      sh.fragmentShader = 'uniform sampler2D sf2Nac;\nuniform sampler2D sf2Max;\nuniform float sf2LmK;\nuniform float sf2Cap;\nvarying vec2 vLmUv;\nvarying vec3 vLmN;\nvarying vec3 vLmM;\nvarying float vLmT;\n'
-        + sh.fragmentShader.replace('#include <lights_fragment_maps>', SF2_LMD);
-    };
-    mat.customProgramCacheKey = () => 'sf2lmd';
+    sf2LmdHook(mat, (tex && sheets[tex]) || SF2_WHITE, (tmax && sheets[tmax]) || SF2_WHITE, def);
   }
-  const out = new THREE.Mesh(geo, mat); out.name = m0.name.replace(/_\d+$/, '') + ' ×' + list.length + (tex ? ' @' + tex.split('/')[1] : '');
+  const out = new THREE.Mesh(geo, mat); out.name = A ? mat.name + ' ' + list[0].cell + ' ×' + list.length : m0.name.replace(/_\d+$/, '') + ' ×' + list.length + (tex ? ' @' + tex.split('/')[1] : '');
   // v68m small props (grass, sandbags, lamps, boxes under 1.6 m corner to corner) cast no live sun shadow: the bake has theirs, and the
   // shadow pass drew every merged mesh a second time (Desert Camp: 541 → 332 draws a frame without map shadows)
-  let big = 0; for (const { m, src } of list) { const g = src.geometry; if (!g.boundingBox) g.computeBoundingBox(); big = Math.max(big, g.boundingBox.getSize(SF2_SZ).multiply(SF2_SC.set(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z))).length()); }
-  out.castShadow = big > 1.6; out.receiveShadow = true; out.matrixAutoUpdate = false; out.userData.sf2Big = big;
+  let big = 0; for (const { m, src } of list) big = Math.max(big, sf2Big(m, src));
+  out.castShadow = A ? !!list[0].cast : big > 1.6; out.receiveShadow = true; out.matrixAutoUpdate = false; out.userData.sf2Big = big; // (v68n an atlas group: its materials' rule, sf2 build)
+  if (A && out.castShadow && mat.alphaTest > 0) out.customDepthMaterial = mats(list[0], true); // (v68n a cut-out's shadow: its own array's alpha)
   return out;
+}
+
+// v68n the map's colour maps in texture arrays and its light sheets on atlas pages (user 12-04 3B): Desert Camp drew 261 merged meshes
+// with 261 materials (141 colour maps × 20 light-sheet pairs), and three.js binds a material's textures and uniforms anew each time
+// the next draw has another (frozen frame: the map's CPU 5.7 ms, 3.2 ms with one material for all). A KTX2 colour map (v68b: BC7 on
+// a desktop) of one size and format is a layer of one CompressedArrayTexture — still compressed, its own mipmaps, a tiling uv still
+// tiles — a material's colour a vertex colour; every sheet pair has its rect on one NormalizedAverageColor and one DirectionalMax
+// page, 8 texels of its own edge around it (the mipmaps don't bleed into the next). A draw: one array × cut-out or not × shadow or not
+// × page × square of the map; one material for every draw of an array. Built once a page load (the map's preload is kept).
+const SF2_ARR_BYTES = 96e6, SF2_LM_G = 8; // (one texture at most 96 MB: D3D11 promises 128 MB a resource on any GPU)
+function sf2AtOk(mt) {
+  const t = mt && mt.map;
+  return !!t && t.isCompressedTexture && !t.isCompressedArrayTexture && !!t.mipmaps && t.mipmaps.length > 0 && t.mipmaps.every((q) => q && q.data && q.data.byteLength) && (t.channel || 0) === 0
+    && t.wrapS === THREE.RepeatWrapping && t.wrapT === THREE.RepeatWrapping && !t.offset.x && !t.offset.y && t.repeat.x === 1 && t.repeat.y === 1 && !t.rotation
+    && !mt.transparent && mt.opacity === 1 && !mt.alphaMap && !mt.aoMap && !mt.emissiveMap && !mt.alphaHash && !mt.polygonOffset && mt.depthWrite && mt.depthTest
+    && mt.blending === THREE.NormalBlending && !(mt.emissive && mt.emissive.getHex()) && mt.side === THREE.DoubleSide;
+}
+let sf2Blit = null;
+function sf2BlitTo(R, rt, src, x, y, w, h, r) { // (src's uv r.xy + uv·r.zw into rt's rect x, y, w, h — exact texels at 1:1, its wrap beyond)
+  if (!sf2Blit) {
+    const mat = new THREE.ShaderMaterial({ uniforms: { t: { value: null }, r: { value: new THREE.Vector4() } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      vertexShader: 'uniform vec4 r;\nvarying vec2 vUv;\nvoid main() { vUv = r.xy + uv * r.zw; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+      fragmentShader: 'uniform sampler2D t;\nvarying vec2 vUv;\nvoid main() { gl_FragColor = texture2D( t, vUv ); }' });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); q.frustumCulled = false;
+    sf2Blit = { mat, scene: new THREE.Scene().add(q), empty: new THREE.Scene(), cam: new THREE.Camera() };
+  }
+  sf2Blit.mat.uniforms.t.value = src; sf2Blit.mat.uniforms.r.value.set(r[0], r[1], r[2], r[3]);
+  rt.viewport.set(x, y, w, h); R.setRenderTarget(rt); R.render(sf2Blit.scene, sf2Blit.cam);
+}
+// v68n skyline bottom-left packing: each slot (p.sw × p.sh) where its top ends lowest, then leftmost; a new page when one would pass
+// hMax → pages [{ items, h }], each item's place for this width in p.at[w]
+function sf2Skyline(items, w, hMax) {
+  const pages = []; let pg = null, sky = null;
+  for (const p of items) {
+    for (;;) {
+      if (!pg) { pg = { items: [], h: 0 }; pages.push(pg); sky = [{ x: 0, w, y: 0 }]; }
+      let at = null;
+      for (let i = 0; i < sky.length; i++) {
+        const x = sky[i].x; if (x + p.sw > w) break; let y = 0, rem = p.sw;
+        for (let j = i; j < sky.length && rem > 0; j++) { y = Math.max(y, sky[j].y); rem -= sky[j].w; }
+        if (y + p.sh <= hMax && (!at || y + p.sh < at.top)) at = { x, y, top: y + p.sh };
+      }
+      if (!at) { if (!pg.items.length) throw new Error('light sheet larger than a page'); pg = null; continue; }
+      (p.at || (p.at = {}))[w] = { x: at.x, y: at.y }; pg.items.push(p); pg.h = Math.max(pg.h, at.top);
+      const x1 = at.x + p.sw, nx = [];
+      for (const s of sky) { const e = s.x + s.w; if (e <= at.x || s.x >= x1) { nx.push(s); continue; } if (s.x < at.x) nx.push({ x: s.x, w: at.x - s.x, y: s.y }); if (e > x1) nx.push({ x: x1, w: e - x1, y: s.y }); }
+      nx.push({ x: at.x, w: p.sw, y: at.top }); nx.sort((a, b) => a.x - b.x);
+      sky = []; for (const s of nx) { const l = sky[sky.length - 1]; if (l && l.y === s.y && l.x + l.w === s.x) l.w += s.w; else sky.push({ ...s }); }
+      break;
+    }
+  }
+  return pages;
+}
+// → { layer: texture uuid → { chunk, layer }, arrs, rect: 'nac|max' → { page, x, y, w, h } (0–1 on the page), pages: [{ nac, max }] }
+function sf2AtlasBuild(R, ents, sheets) {
+  const gl = R.getContext(), maxL = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS), maxT = R.capabilities.maxTextureSize;
+  const layer = new Map(), chunks = [], open = new Map();
+  for (const { m } of ents) {
+    const mt = m.material, t = mt && mt.map; if (!t || layer.has(t.uuid) || !sf2AtOk(mt)) continue;
+    const mm = t.mipmaps, bytes = mm.reduce((a, q) => a + q.data.byteLength, 0), k = [mm[0].width, mm[0].height, t.format, t.type, t.colorSpace, mm.length].join('|');
+    let ch = open.get(k);
+    if (ch && ch.tex[0].mipmaps.some((q, i) => q.data.byteLength !== mm[i].data.byteLength)) continue; // (not one layer's bytes: drawn the old way)
+    if (!ch || ch.bytes + bytes > SF2_ARR_BYTES || ch.tex.length >= maxL) { ch = { i: chunks.length, tex: [], bytes: 0 }; chunks.push(ch); open.set(k, ch); }
+    layer.set(t.uuid, { chunk: ch.i, layer: ch.tex.length }); ch.tex.push(t); ch.bytes += bytes;
+  }
+  if (!layer.size) return null;
+  const arrs = chunks.map((ch) => {
+    const t0 = ch.tex[0], n = ch.tex.length;
+    const mips = t0.mipmaps.map((q, i) => { const L = q.data.byteLength, d = new Uint8Array(L * n); ch.tex.forEach((t, j) => { const s = t.mipmaps[i].data; d.set(new Uint8Array(s.buffer, s.byteOffset, L), j * L); }); return { data: d, width: q.width, height: q.height }; });
+    const a = new THREE.CompressedArrayTexture(mips, mips[0].width, mips[0].height, n, t0.format, t0.type);
+    a.colorSpace = t0.colorSpace; a.wrapS = a.wrapT = THREE.RepeatWrapping; a.minFilter = t0.minFilter; a.magFilter = t0.magFilter; a.anisotropy = 4; a.generateMipmaps = false; a.needsUpdate = true;
+    R.initTexture(a); for (const q of a.mipmaps) q.data = null; return a; // (on the GPU now: its JS copy dropped — nothing uploads it again)
+  });
+  // the light sheets, pair by pair (one rect on both pages), tallest first
+  const pairs = new Map(); for (const { L } of ents) if (L.tex && sheets[L.tex] && !pairs.has(L.tex + '|' + L.max)) pairs.set(L.tex + '|' + L.max, { tn: sheets[L.tex], tm: sheets[L.max] || SF2_WHITE });
+  const G = SF2_LM_G, al = (q) => Math.ceil(q / 16) * 16, list = [...pairs].map(([k, p]) => ({ k, ...p, w: p.tn.image.width, h: p.tn.image.height })).sort((a, b) => b.h - a.h || b.w - a.w);
+  for (const p of list) { p.sw = al(p.w + 2 * G); p.sh = al(p.h + 2 * G); }
+  // (the page width with the least area: n of the widest sheet across, each page under SF2_ARR_BYTES)
+  const wMax = Math.max(16, ...list.map((p) => p.sw)); let W = 0, pgs = list.length ? null : [], best = Infinity;
+  for (let n = 1; n <= 8 && n * wMax <= maxT && list.length; n++) {
+    const w = n * wMax, hMax = Math.min(maxT, Math.floor(SF2_ARR_BYTES / (w * 4 * 4 / 3))); if (hMax < Math.max(...list.map((p) => p.sh))) break;
+    const ps = sf2Skyline(list, w, hMax), area = ps.reduce((a, q) => a + w * q.h, 0); if (area < best) { best = area; W = w; pgs = ps; }
+  }
+  if (!pgs) throw new Error('light sheets do not fit a page');
+  for (const pg of pgs) for (const p of pg.items) Object.assign(p, p.at[W]);
+  const rect = new Map(), pages = [], prev = R.getRenderTarget(), ac = R.autoClear; R.autoClear = false;
+  try {
+    pgs.forEach((pg, pi) => {
+      const out = {};
+      for (const f of ['tn', 'tm']) {
+        const rt = new THREE.WebGLRenderTarget(W, pg.h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace, anisotropy: 4 });
+        for (const p of pg.items) sf2BlitTo(R, rt, p[f], p.x, p.y, p.sw, p.sh, [-G / p.w, -G / p.h, p.sw / p.w, p.sh / p.h]); // (the gutter: the sheet's own clamped edge)
+        rt.texture.generateMipmaps = true; R.setRenderTarget(rt); rt.viewport.set(0, 0, W, pg.h); R.render(sf2Blit.empty, sf2Blit.cam); rt.texture.generateMipmaps = false; // (mipmaps once, all rects in)
+        out[f === 'tn' ? 'nac' : 'max'] = rt.texture;
+      }
+      pages.push(out);
+      for (const p of pg.items) rect.set(p.k, { page: pi, x: (p.x + G) / W, y: (p.y + G) / pg.h, w: p.w / W, h: p.h / pg.h });
+    });
+  } finally { R.setRenderTarget(prev); R.autoClear = ac; }
+  for (const p of list) { p.tn.dispose(); if (p.tm !== SF2_WHITE) p.tm.dispose(); } // (their GPU copies: the pages have them now)
+  return { layer, arrs, rect, pages, stats: { arrays: arrs.length, layers: layer.size, pages: pages.length, pageSize: W + '×' + pgs.map((q) => q.h).join('/') } };
+}
+// v68n one build's materials on the atlas: one Lambert per array × cut-out × page (vertex colours: the tints), a depth material per
+// array for cut-outs' shadows
+function sf2AtlasMats(A, def) {
+  const cache = new Map();
+  return (e, depth = false) => {
+    const at = e.m.material.alphaTest || 0, pg = e.lr ? e.lr.page : 0, k = depth ? 'd' + e.at.chunk : e.at.chunk + '|' + at + '|' + pg;
+    let mt = cache.get(k); if (mt) return mt;
+    const arr = A.arrs[e.at.chunk];
+    if (depth) {
+      mt = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      mt.onBeforeCompile = (sh) => { sh.uniforms.sf2Arr = { value: arr }; sh.vertexShader = SF2_AT_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvAtUv = atUv;'); sh.fragmentShader = SF2_AT_F + sh.fragmentShader.replace('#include <map_fragment>', SF2_AT_MAP); };
+      mt.customProgramCacheKey = () => 'sf2atD';
+    } else {
+      const P = A.pages[pg]; mt = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, alphaTest: at }); mt.name = 'sf2 atlas ' + e.at.chunk + (at ? ' cut' : '') + (pg ? ' p' + pg : '');
+      sf2LmdHook(mt, P ? P.nac : SF2_WHITE, P ? P.max : SF2_WHITE, def, arr);
+    }
+    cache.set(k, mt); return mt;
+  };
 }
 
 // v65z a flight of narrow steps as the ramp SF2 collides with (its static meshes carry a simple collision UModel does not export): the
@@ -415,7 +553,7 @@ function sf2TriMap(def) {
       // its iron rails (def.stairKeep materials) left as they are
       const stairMat = def.stairMat && meshes.map((o) => o.material).find((mt) => mt && mt.name === def.stairMat);
       const groups = new Map();
-      const ladders = [], riser = [];
+      const ladders = [], riser = [], ents = [];
       for (const src of meshes) {
         if (src.userData.colOnly) continue; // (a blocking volume: in the triangle soup, not drawn)
         // v65y a clone per match (geometry / materials shared): moving the loaded meshes themselves left the map's second match empty
@@ -427,15 +565,36 @@ function sf2TriMap(def) {
         for (const mt of Array.isArray(m.material) ? m.material : [m.material]) { mt.vertexColors = false; mt.side = THREE.DoubleSide; if (mt.map) { mt.map.anisotropy = 4; const c = mt.color; if (Math.abs(c.r - c.g) < 0.02 && Math.abs(c.g - c.b) < 0.02) c.setRGB(1, 1, 1); } } // (v65y UModel gives a plain mesh material a 0.58 grey base colour SF2 does not have — the sand mound by the square came out darker than the BSP sand around it in the same texture; a coloured one is the material's own tint, the hangars' red frames, and stays) // (v65w UModel writes SF2's vertex paint as COLOR_0: multiplied in, it striped crates and benches in rainbow colours)
         if (/ladder/i.test(m.name)) ladders.push(m);
         if (Array.isArray(m.material) || m.userData.sky) { b.scene.add(m); continue; }
-        const L = sf2LightOf(src), k = m.material.uuid + '|' + (L.tex || '') + '|' + (L.max || '');
+        const L = sf2LightOf(src);
         if (def.riser && def.riser.mesh.test(m.name)) { riser.push({ m, src, L }); continue; } // (v67r drawn on its own: it moves)
-        (groups.get(k) || groups.set(k, []).get(k)).push({ m, src, L });
+        ents.push({ m, src, L });
+      }
+      // v68n the atlas (once a page load: kept with the preload) — then a group is an array × cut-out × shadow × page × map.atlasCell
+      // square (64 m: frustum culling still skips what is behind you); a material it can't hold keeps its own draw per sheet pair
+      let A = null;
+      if (this.atlas !== false && Object.keys(this._s2.lm).length && sharedRenderer()) {
+        if (this._s2.atlas === undefined) try { this._s2.atlas = sf2AtlasBuild(sharedRenderer(), ents, this._s2.lm); } catch (e) { console.warn('sf2 atlas', e); this._s2.atlas = null; }
+        A = this._s2.atlas;
+      }
+      const cell = this.atlasCell || 64, bigOf = new Map(); // (shadow or not as before: a material on a sheet pair casts if any of its placements is over 1.6 m)
+      if (A) for (const { m, src, L } of ents) { const k = m.material.uuid + '|' + (L.tex || '') + '|' + (L.max || ''); bigOf.set(k, Math.max(bigOf.get(k) || 0, sf2Big(m, src))); }
+      for (const e of ents) {
+        const { m, src, L } = e, t = A && m.material.map, at = t && sf2AtOk(m.material) && A.layer.get(t.uuid);
+        let k;
+        if (at) {
+          e.at = at; e.lr = L.tex ? A.rect.get(L.tex + '|' + L.max) : null; src.geometry.boundingBox || src.geometry.computeBoundingBox();
+          const c = src.geometry.boundingBox.getCenter(SF2_SZ).applyMatrix4(m.matrix); e.cell = Math.floor(c.x / cell) + ',' + Math.floor(c.z / cell);
+          e.cast = bigOf.get(m.material.uuid + '|' + (L.tex || '') + '|' + (L.max || '')) > 1.6;
+          k = 'A|' + at.chunk + '|' + (m.material.alphaTest || 0) + '|' + (e.cast ? 1 : 0) + '|' + (e.lr ? e.lr.page : 0) + '|' + e.cell;
+        } else k = m.material.uuid + '|' + (L.tex || '') + '|' + (L.max || '');
+        (groups.get(k) || groups.set(k, []).get(k)).push(e);
       }
       // v65z every placement of one material on one baked-light sheet merged into one mesh carrying SF2's own light (user 10-30: Desert
       // Camp in SF2's look): each placement lights differently, so the v65y instancing gives way to merging — still one draw per
       // material and sheet (nothing raycasts the drawn map: shots and bodies use the triangle soup)
       sf2Ladders(b, ladders, def.ladderNav);
-      for (const list of groups.values()) b.scene.add(sf2Merge(list, this._s2.lm, def));
+      const mats = A && sf2AtlasMats(A, def);
+      for (const list of groups.values()) b.scene.add(list[0].at ? sf2Merge(list, this._s2.lm, def, A, mats) : sf2Merge(list, this._s2.lm, def));
       if (riser.length) { // (v67w one merged mesh per material — the console's body and its screen; all of them rise together)
         const byMat = new Map(); for (const r of riser) (byMat.get(r.m.material.uuid) || byMat.set(r.m.material.uuid, []).get(r.m.material.uuid)).push(r);
         const fb = def.lmFallback || [0.5, 0.5, 0.5], parts = [];
