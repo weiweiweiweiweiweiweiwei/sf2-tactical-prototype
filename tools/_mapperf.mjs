@@ -8,10 +8,10 @@
 //   noshad  map casts no sun shadow (the shadow map is redrawn every frame)
 //   half    every second map mesh hidden — half the draw calls / triangles
 //   lam     every map material a MeshLambertMaterial with only its colour texture · nonorm  the real materials minus normal / roughness / AO maps
-//   node tools/_mapperf.mjs [maps=warehouse,ryokan,skycity,sf2_desertcamp,…] [nvidia|intel] [seconds=20] [allies=8] [enemies=8]
+//   node tools/_mapperf.mjs [maps=warehouse,ryokan,skycity,sf2_desertcamp,…] [nvidia|intel] [seconds=20] [allies=8] [enemies=8]      FILE=tools/out/x.html (another build)  SEED=n (Math.random seeded: the same spawns for both)
 import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 const ROOT = process.cwd(), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.json': 'application/json', '.ktx2': 'application/octet-stream', '.wasm': 'application/wasm' };
-const srv = http.createServer((q, s) => { const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); s.end(); return; } s.writeHead(200, { 'Content-Type': T[path.extname(p).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(p).pipe(s); });
+const srv = http.createServer((q, s) => { let u = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (u === '/__cmp.html' && process.env.FILE) u = '/' + process.env.FILE; const p = path.join(ROOT, u); if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); s.end(); return; } s.writeHead(200, { 'Content-Type': T[path.extname(p).toLowerCase()] || 'application/octet-stream' }); fs.createReadStream(p).pipe(s); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const [MAPS = 'warehouse,ryokan,skycity,sf2_desertcamp,sf2_tower,apex_skulltown,apex_full,apex_thunderdome', GPU = 'nvidia', SEC = '20', AL = '8', EN = '8'] = process.argv.slice(2);
 let m = null;
@@ -26,8 +26,9 @@ const OPT = { channel: 'chrome', headless: !process.env.HEADED, args: ['--use-an
 const rows = [];
 for (const map of MAPS.split(',')) {
   const b = await chromium.launch(OPT), page = await b.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+  if (process.env.SEED) await page.addInitScript((seed) => { let a = seed >>> 0; Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }, +process.env.SEED); // (v68m the same spawns / fight for two builds)
   page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 160)));
-  await page.goto(`http://127.0.0.1:${srv.address().port}/index.html`); await page.waitForFunction(() => window.app && window.SF2);
+  await page.goto(`http://127.0.0.1:${srv.address().port}/${process.env.FILE ? '__cmp.html' : 'index.html'}`); await page.waitForFunction(() => window.app && window.SF2);
   const r = await page.evaluate(async ([map, sec, al, en]) => {
     const S = SF2.Settings.data, THREE = SF2.THREE; S.quality = 'high';
     const idx = SF2.MAPS.findIndex((x) => x.id === map); if (idx < 0) return { err: 'no map ' + map };

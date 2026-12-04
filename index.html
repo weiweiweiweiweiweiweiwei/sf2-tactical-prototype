@@ -3977,6 +3977,8 @@ var TYPE_TUNING = {
   pistol: { kind: "pistol", bloomPerShot: 65e-4, bloomMax: 0.03, spreadMove: 0.028, adsMoveSpread: 0.018, spreadSprint: 0.06, spreadAir: 0.1, spreadPerShot: 0.018, spreadMax: 0.06, adsBloomMult: 0.5, spreadRecover: 6, noise: 30, reloadSounds: [[0.18, "magout_p"], [0.58, "magin_p"], [0.84, "slide"]], kick: { z: 0.035, y: 0.01, rx: 0.14 }, adsMove: 0.85 }
   // v54 '_p': pistol recordings
 };
+var PEN_TYPE = { pistol: [20, 1], smg: [76, 1], assault: [100, 1], shotgun: [76, 2], sniper: [120, 2], lmg: [1e3, 2] };
+var PEN_GUN = { awp: [500, 2], cheytac_m200: [900, 2], barrett: [1e3, 3], apex_kraber: [1e3, 3], m14ebr: [450, 2], scarhdmr: [450, 2] };
 function compileWeapon(id, s) {
   const t = TYPE_TUNING[s.type];
   const auto = s.auto ?? (s.type === "assault" || s.type === "smg" || s.type === "lmg");
@@ -4004,6 +4006,7 @@ function compileWeapon(id, s) {
     headMult: s.headMult || PART_MULT.head,
     range: s.range || 260,
     penetration: s.penetration || 0,
+    pen: s.pen || PEN_GUN[id] || PEN_TYPE[s.type] || [100, 1],
     hipBase: s.hipSpread,
     adsBase: s.adsSpread,
     spreadBase: s.hipSpread,
@@ -4590,8 +4593,8 @@ var BOT_POOLS = {
   knife: ["knife"]
 };
 var RULES = {
-  tdm: { name: "團隊死鬥", desc: "陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）", unit: "分", targets: [1e3, 2500, 5e3, 1e4], times: [0], timeUnit: "min", def: { target: 5e3, time: 0 } },
-  // v45: no time limit · v68l SF2's SFBaseTeamDeathGame GoalScore 5000 (user 12-04: rounds ended too soon)
+  tdm: { name: "團隊死鬥", desc: "陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）· 10 分鐘時間到分數高的一隊獲勝", unit: "分", targets: [1e3, 2500, 5e3, 1e4], times: [10], timeUnit: "min", def: { target: 5e3, time: 10 } },
+  // v68m SF2's SFBaseTeamDeathGame: GoalScore 5000, TimeLimit 10 min (user 12-04 1A 3A; was 1000 points, untimed)
   rounds: { name: "回合殲滅", desc: "陣亡本回合不復活 · 先贏得指定回合數", unit: "勝", targets: [5, 6, 7, 8, 9], times: [600], timeUnit: "sec", def: { target: 6, time: 600 } },
   // v45: SF2 先勝 rounds, 10 min a round
   relic: { name: "奪取戰", desc: "藍隊進攻奪取山丘聖物並運回撤離點 · 紅隊防守 · 回合制", unit: "勝", targets: [5, 6, 7, 8, 9], times: [600], timeUnit: "sec", def: { target: 6, time: 600 } },
@@ -4786,7 +4789,12 @@ var Settings = {
         if (!RULES[lobby.rule]) lobby.rule = "tdm";
         for (const [k, r] of Object.entries(RULES)) {
           const c = lobby.ruleCfg[k];
-          if (!c || !r.targets.includes(c.target) || !r.times.includes(c.time)) lobby.ruleCfg[k] = Object.assign({}, r.def);
+          if (!c) {
+            lobby.ruleCfg[k] = Object.assign({}, r.def);
+            continue;
+          }
+          if (!r.targets.includes(c.target)) c.target = r.def.target;
+          if (!r.times.includes(c.time)) c.time = r.def.time;
         }
         const loadouts = Array.isArray(s.loadouts) && s.loadouts.length >= 3 ? s.loadouts.slice(0, 3) : this.data.loadouts;
         const loadoutsApex = Array.isArray(s.loadoutsApex) && s.loadoutsApex.length >= 3 ? s.loadoutsApex.slice(0, 3) : this.data.loadoutsApex;
@@ -4840,6 +4848,15 @@ function setAutoQ(q) {
   AUTO_Q = q;
 }
 __name(setAutoQ, "setAutoQ");
+var GPU_IGPU = false;
+function setGpuIntegrated(v) {
+  GPU_IGPU = !!v;
+}
+__name(setGpuIntegrated, "setGpuIntegrated");
+function gpuIntegrated() {
+  return GPU_IGPU;
+}
+__name(gpuIntegrated, "gpuIntegrated");
 function activeQuality() {
   const q = Settings.data.quality;
   return q === "auto" ? AUTO_Q || "high" : QUALITY[q] ? q : "high";
@@ -8840,10 +8857,38 @@ var Terrain = class {
   }
 };
 var TERRAIN_G = { x: 0, z: 0 };
+var TRI_P = new THREE.Vector3();
 var FLOOR_NY = 1 / Math.hypot(1, MAX_SLOPE);
 var FLOOR_SKIN = 0.5;
 var TRI_SLIDE = [[0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05], [0.035, 0.035], [-0.035, 0.035], [0.035, -0.035], [-0.035, -0.035]];
-var TRI_SURFACES = ["concrete", "metal", "wood", "sand", "glass"];
+var TRI_SURFACES = ["concrete", "metal", "wood", "sand", "glass", "fabric", "plastic", "stone", "grass", "paper", "glassproof", "metalthin", "wire", "decal", "ground"];
+var TRI_FX = { fabric: "carpet", plastic: "concrete", stone: "concrete", paper: "carpet", glassproof: "glass", metalthin: "metal", wire: "metal", decal: "concrete", ground: "sand" };
+var PEN = {
+  concrete: { r: 10 },
+  plaster: { r: 10 },
+  sand: { r: 1 },
+  sandbag: { r: 1 },
+  snow: { r: 1 },
+  wood: { r: 4, shell: true },
+  plastic: { r: 3, shell: true },
+  fabric: { r: 0.1, shell: true, free: true },
+  carpet: { r: 0.1, shell: true, free: true },
+  paper: { r: 0.1, shell: true, free: true },
+  grass: { r: 0.1, shell: true, free: true },
+  glass: { always: true },
+  wire: { always: true },
+  decal: { always: true, nofx: true },
+  metal: { never: true },
+  metalthin: { never: true },
+  stone: { never: true },
+  glassproof: { never: true },
+  ground: { never: true }
+  // (ground: a map's terrain)
+};
+var PEN_MAX = 0.46;
+var PEN_PANEL = 0.025;
+var PEN_BODY = 3.8;
+var PEN_PART = { head: 0.2, chest: 0.3, stomach: 0.28, thigh: 0.15, shin: 0.12, foot: 0.1 };
 var TriSoup = class {
   static {
     __name(this, "TriSoup");
@@ -8899,7 +8944,23 @@ var TriSoup = class {
     this.stamp = 0;
   }
   matOf(t) {
+    const k = this.penOf(t);
+    return TRI_FX[k] || k;
+  }
+  // the surface effects and footsteps know
+  penOf(t) {
     return this.tmat && t >= 0 ? TRI_SURFACES[this.tmat[t]] || this.material : this.material;
+  }
+  // v68m the PEN class
+  facing(t, d) {
+    const i = t * 3;
+    return this.nrm[i] * d.x + this.nrm[i + 1] * d.y + this.nrm[i + 2] * d.z > 0 ? 1 : -1;
+  }
+  // its winding seen along d
+  // v68m the far side of the solid a ray entered at triangle `tri` (distance t0): the nearest face wound the other way within len → its distance, or −1
+  exitAfter(o, d, t0, tri, len) {
+    const s0 = this.facing(tri, d), p = TRI_P.copy(o).addScaledVector(d, t0), h = this.raycast(p, d, len, (t) => this.facing(t, d) !== s0);
+    return h ? t0 + h.t : -1;
   }
   // every triangle whose cell overlaps the xz rectangle, once
   each(minX, minZ, maxX, maxZ, fn) {
@@ -8986,7 +9047,7 @@ var TriSoup = class {
     return best === -Infinity ? null : best;
   }
   // first triangle along a ray (2D DDA over the grid) → { t, n: [nx, ny, nz] } or null
-  raycast(o, d, maxDist) {
+  raycast(o, d, maxDist, accept = null) {
     const C = this.C, ax = Math.abs(d.x), az = Math.abs(d.z), v = this.v;
     let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1;
     const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1, tdx = ax > 1e-9 ? C / ax : Infinity, tdz = az > 1e-9 ? C / az : Infinity;
@@ -8999,7 +9060,7 @@ var TriSoup = class {
         if (mk[t] === s) continue;
         mk[t] = s;
         const h = rayTri(v, t * 9, o, d, best);
-        if (h >= 0 && h < best) {
+        if (h >= 0 && h < best && (!accept || accept(t))) {
           best = h;
           hit = t;
         }
@@ -9327,7 +9388,7 @@ var CollisionWorld = class _CollisionWorld {
       }
     }
     if (tmin < 0 || tmin > maxDist || ax < 0) return null;
-    return { t: tmin, axis: ax, sign: sg };
+    return { t: tmin, axis: ax, sign: sg, t2: tmax };
   }
   static rayConvex(o, d, planes, maxDist) {
     let tEnter = -Infinity, tExit = maxDist, nEnter = null;
@@ -9352,7 +9413,7 @@ var CollisionWorld = class _CollisionWorld {
   _hitFromBox(o, d, b, h) {
     const normal = new THREE.Vector3();
     normal.setComponent(h.axis, h.sign);
-    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal, collider: b, material: b.material, penetrable: b.penetrable };
+    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal, collider: b, material: b.material, penetrable: b.penetrable, exit: h.t2 };
   }
   // 2D DDA over the xz grid; visit(list, tExit) returns true to stop.
   _walk(o, d, maxDist, visit) {
@@ -9405,7 +9466,7 @@ var CollisionWorld = class _CollisionWorld {
   _triHit(o, d, h) {
     const n = new THREE.Vector3(h.n[0], h.n[1], h.n[2]);
     if (n.dot(d) > 0) n.negate();
-    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), penetrable: false };
+    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), pen: this.tris.penOf(h.tri), tri: h.tri, penetrable: false };
   }
   raycast(o, d, maxDist, ignorePenetrable = false) {
     let best = null, bestT = maxDist, terrT = -1, triH = null;
@@ -17087,6 +17148,9 @@ var TriGround = class {
     return Math.hypot(n.x, n.z) / Math.max(n.y, 1e-3);
   }
 };
+var APEX_CELL = 128;
+var APEX_CELL_SMALL = 48;
+var APEX_SMALL = 2.7;
 var SkullStreaming = class {
   static {
     __name(this, "SkullStreaming");
@@ -17096,7 +17160,7 @@ var SkullStreaming = class {
     for (const m of meshes) {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
       m.getMatrixAt(0, M);
-      m.userData.far = clamp(m.geometry.boundingSphere.radius * M.getMaxScaleOnAxis() * 35, 45, 160);
+      m.userData.far = clamp(m.geometry.boundingSphere.radius * M.getMaxScaleOnAxis() * 28, 38, 150);
     }
     this.b = b;
     this.meshes = meshes;
@@ -17215,7 +17279,7 @@ function apexTriMap(def) {
         b.phys.addStaticBox(lo, hi);
       }
       gltf.scene.updateMatrixWorld(true);
-      const batches = /* @__PURE__ */ new Map(), worldMats = /* @__PURE__ */ new Map(), scale = Math.PI * 1, sunLm = manifest.lightmaps.inner.max * 0.8;
+      const batches = /* @__PURE__ */ new Map(), igpu = gpuIntegrated(), worldMats = /* @__PURE__ */ new Map(), scale = Math.PI * 1, sunLm = manifest.lightmaps.inner.max * 0.8;
       const meshes = [];
       let objects = 0;
       const front = /* @__PURE__ */ new Map(), zfix = this._tri.zfix || /* @__PURE__ */ new Set();
@@ -17255,7 +17319,9 @@ function apexTriMap(def) {
         }
         if (zfix.size && (zfix.has(o.name) || zfix.has(o.parent?.name))) o.material = Array.isArray(o.material) ? o.material.map(fronted) : fronted(o.material);
         const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
-        const key = o.geometry.uuid + ":" + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(",") : o.material.uuid) + ":" + Math.floor(p.x / 64) + "," + Math.floor(p.z / 64);
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        const C = igpu && o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < APEX_SMALL ? APEX_CELL_SMALL : APEX_CELL;
+        const key = o.geometry.uuid + ":" + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(",") : o.material.uuid) + ":" + Math.floor(p.x / C) + "," + Math.floor(p.z / C);
         if (!batches.has(key)) batches.set(key, { geo: o.geometry, mat: o.material, matrices: [], light: [] });
         batches.get(key).matrices.push(o.matrixWorld.clone());
         batches.get(key).light.push(o.userData.lm ?? o.parent?.userData.lm ?? -1);
@@ -17503,6 +17569,44 @@ var SF2_BLACK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 SF2_BLACK.needsUpdate = true;
 var SF2_WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 SF2_WHITE.needsUpdate = true;
+var SF2_LITE_KEEP = [
+  "map",
+  "alphaMap",
+  "aoMap",
+  "aoMapIntensity",
+  "emissive",
+  "emissiveMap",
+  "emissiveIntensity",
+  "side",
+  "transparent",
+  "opacity",
+  "alphaTest",
+  "alphaHash",
+  "depthWrite",
+  "depthTest",
+  "blending",
+  "blendSrc",
+  "blendDst",
+  "blendEquation",
+  "polygonOffset",
+  "polygonOffsetFactor",
+  "polygonOffsetUnits",
+  "name",
+  "visible",
+  "fog",
+  "premultipliedAlpha",
+  "toneMapped"
+];
+function sf2Lite(mt) {
+  if (!mt || !mt.isMeshStandardMaterial) return mt;
+  const L = new THREE.MeshLambertMaterial({ color: mt.color.clone() });
+  for (const k of SF2_LITE_KEEP) if (mt[k] !== void 0) L[k] = mt[k] && mt[k].isColor ? mt[k].clone() : mt[k];
+  L.userData = Object.assign({}, mt.userData);
+  return L;
+}
+__name(sf2Lite, "sf2Lite");
+var SF2_SZ = new THREE.Vector3();
+var SF2_SC = new THREE.Vector3();
 var SF2_LMD = `#include <lights_fragment_maps>
 	vec3 sf2n = vec3( 0.0, 0.0, 1.0 );
 	#ifdef USE_NORMALMAP_TANGENTSPACE
@@ -17587,13 +17691,8 @@ function sf2Merge(list, sheets, def) {
   geo.computeBoundingBox();
   let mat = m0.material;
   if (lit) {
-    mat = mat.clone();
-    if (mat.normalMap && !mat.userData.dxFlip) {
-      mat.normalScale.y = -mat.normalScale.y;
-      mat.userData.dxFlip = true;
-    }
+    mat = sf2Lite(mat);
     const sN = tex && sheets[tex] || SF2_WHITE, sM = tmax && sheets[tmax] || SF2_WHITE, k = (def.lmK ?? Math.PI) * 1.2;
-    mat.envMapIntensity = def.lmEnv ?? 0.1;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.sf2Nac = { value: sN };
       sh.uniforms.sf2Max = { value: sM };
@@ -17606,9 +17705,16 @@ function sf2Merge(list, sheets, def) {
   }
   const out = new THREE.Mesh(geo, mat);
   out.name = m0.name.replace(/_\d+$/, "") + " ×" + list.length + (tex ? " @" + tex.split("/")[1] : "");
-  out.castShadow = true;
+  let big = 0;
+  for (const { m, src } of list) {
+    const g = src.geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    big = Math.max(big, g.boundingBox.getSize(SF2_SZ).multiply(SF2_SC.set(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z))).length());
+  }
+  out.castShadow = big > 1.6;
   out.receiveShadow = true;
   out.matrixAutoUpdate = false;
+  out.userData.sf2Big = big;
   return out;
 }
 __name(sf2Merge, "sf2Merge");
@@ -17697,9 +17803,8 @@ async function sf2TerrainMesh(T, geo, def) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 8;
   }
-  const black = SF2_BLACK, L = T.layers, mat = new THREE.MeshStandardMaterial({ map: tex[0] || black, roughness: 0.95, metalness: 0 });
+  const black = SF2_BLACK, L = T.layers, mat = new THREE.MeshLambertMaterial({ map: tex[0] || black });
   const fb = def.lmFallback || [0.3, 0.3, 0.3], k = def.lmK ?? Math.PI;
-  mat.envMapIntensity = def.lmEnv ?? 0.1;
   mat.onBeforeCompile = (sh) => {
     for (let i = 1; i < 4; i++) sh.uniforms["tL" + i] = { value: tex[i] || black };
     sh.uniforms.tS = { value: new THREE.Vector4(...[0, 1, 2, 3].map((i) => L[i] ? L[i].scale : 4)) };
@@ -17746,7 +17851,7 @@ function sf2Decals(list, dtex) {
     g.setIndex(I);
     g.computeVertexNormals();
     const base = { map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
-    const mod = qs[0].blend === "Modulate", mt = mod ? new THREE.MeshBasicMaterial({ ...base, fog: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor }) : qs[0].unlit ? new THREE.MeshBasicMaterial(base) : new THREE.MeshStandardMaterial({ ...base, roughness: 1, metalness: 0 });
+    const mod = qs[0].blend === "Modulate", mt = mod ? new THREE.MeshBasicMaterial({ ...base, fog: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor }) : qs[0].unlit ? new THREE.MeshBasicMaterial(base) : new THREE.MeshLambertMaterial(base);
     const m = new THREE.Mesh(g, mt);
     m.name = "decal_" + k;
     m.renderOrder = 1;
@@ -17811,6 +17916,30 @@ var Sf2Riser = class {
     if (s && s.length) this.t = +s[0] || 0;
   }
 };
+var SF2_PHYS_SRC = {
+  decal: "MP_VolumeLight M_Env_thick_Smoke_02 az_decal_001_Inst b_roaddecal_003_D01_Mat dc_decal_001_Mat decaltuto_d_001_Mat et_dcdecal_010_mat sh_decal_003_Mat tdecal_002_Mat",
+  fabric: "K511_003_INST Kraz_hood_01_INST M_fabric_002_INST M_fabroc_002_INST camouflage_001_Mat dc_window_003_INST dc_window_006_INST e_carpets001_Inse_carpets001 package_d_002_Mat sr_fabric_001_INST st_fabric_001_INST st_scawning_001_INST st_scawning_003_INST st_washing_002_INST st_washing_003_INST",
+  glass: "BHD_window004_M M_oillamp_002 bottle_diffuse_01_INST mantion_window01_D01_Ins msq_window_002_INST st_junkglass004_h_Mat tr_glass_001 ul_window_001_INST",
+  grass: "CoconutPalm_02_mat_INST Grass_01_mat bhd_banner_01_inst coconutpalm005_D01_Ins dc_flowerpot_001_INST deserttreeleap_diffuse_01_Mat grassnew_d_001_Mat_INST grassnew_d_002_Mat_INST newweed_d_001_Mat palmleaf_d_001_INST rf_grass001_D01_Mat st_bmglass_002_Mat_interactive_INST st_bmtree_003_mat",
+  metal: "AntennaSatelite_01_INST Boiler_Diffuse_01_INST Bucket_diffuse_01_INST DC_humvee_001_INST DC_ladder_001_INST Drum_02_INST E_Irongate_001_INST GoldBar_d_001_Mat GoldPack_d_001_inst HUMVEE_d_fire_INST HUMVEE_d_inside_INST HUMVEE_d_insidefire_INST K511_001_INST Kraz_01_INST M_Framenamo_001 M_Shelf_001 M_frame006_INST M_fridge_001 M_lamp_002_INST M_lamp_004_INST M_lamp_005_INST M_lamp_006_INST M_lamp_007 M_lamp_008_INST M_oillamp_001 M_platform_002 M_pokframe_001 M_prison_door_003 M_transmit_003 M_ulamp_001_INST M_washer_001 Mi_ladder001_D01_Ins S_generator_002_Ins Stryker_01_mat TW_Satellite_Antenna_001_MAT TW_Satellite_Trigger_001_MAT TW_Satellite_Trigger_White_MAT TW_Watchtower_001_INST ac_stair_001_INST airconout_d_003_INST airconout_diffuse_01_INST airconout_diffuse_02_INST ammobox002_D01_Ins az_chain_001_Inst bl_metal_002_1_INST bl_metal_002_INST bus_d_01_INST can_diffuse_01_INST can_diffuse_02_INST ceilingfan_Diffuse_01_INST compressor_d_001_INST container_diffuse_01_Mat dc_aircon_002_INST dc_fence_002_Mat dc_handger_001_INST dc_stair_004_1_Mat dc_stair_004_3_INST dcnew_stair_001_INST door_003_INST door_005_Mat drum_01_INST excavator_d_001_Mat fencepole_diffuse_01_INST fencewire_diffuse_02_INST fmradio_d_001_INST fusebox_d_01_INST fuseboxwire_d_001_Mat highframe_004_INST iraqsign_d_007_INST iraqsign_d_008_INST kitbox_01_INST krazfire_diffuse_01_INST lamp011_D01_Ins m_bottompanel001_Ins m_ceilingduct001_Ins m_metalwall001_Mat metalbarrier_d_001_INST metalfloor001_D01_Ins mk1_d_001_INST mk1_d_002_INST mk1rail_d_001_INST mk1wheel_d_001_INST ms_stair001_INST msq_lamp_001_mat newpipe_d_001_Mat p_framedoor001_Mat p_metaldoor001_Mat p_shower001_Ins ph_d_frame001_Mat_01 ph_frame001_Ins pickupfire_d_001_INST plate_d_003_Mat plate_d_004_Mat radar2_d_001_INST rf_door001_D01_Ins sh_bmpipe_006_INST sh_door_004_INST sh_door_009_INST sh_wall_016_Mat sl_brick_003_Mat sl_metal_001_Mat sl_metal_003_Mat st_bmmotor_006_Mat st_can03_INST st_electronic_002_h_INST st_electronic_003_h_INST st_hornspeaker_001_h_INST st_junk_004_h_INST st_lamp_009_h st_locker_001_INST st_locker_002_INST st_locker_003_INST st_machine_002_hINST st_scaffold_001_h_INST st_sctelegraphlight_001_mat st_serachlight_001_mat st_shelf_001_h_INST st_slamp_001_mat st_steelchair_001_h_INST st_telegraph_001_INST st_ventilator_001_INST st_ventilator_001b_mat st_ventilator_001c_mat trashcan_diffuse_01_INST tw_build_001_INST tw_metal_01_INST tw_metal_02_INST vent_diffuse_01_INST vt_ground_006_INST vt_metal_001_Mat_INST vt_metal_003_INST vt_metal_006__INST vt_sigh_003_INST vt_sigh_004_INST waterpipe_d_001_Mat watertank_diffuse_01_Mat",
+  metalthin: "ac_ground_004_Mat br_metal_002_Mat",
+  paper: "M_paperbox_001 M_paperbox_002 M_skydecal_002 st_fruitbox_002_h_INST st_milk_INST st_paperbox_001_h_INST",
+  plastic: "M_detergent_001 bigbottle_d_001_inst handflare_d_001_INST line_d_001_mat plasticdrum_d_01_INST slumwire_d_001_Mat st_fruitbox_001_h_Mat st_fruitbox_001y_mat vt_wire_002_Mat",
+  sand: "HescoBarrier_d_001_INST Sandbag_diffuse_01_INST TW_ground_001_Mat cementbag_d_001_INST dirtcv_01_mat m_landscape002_Mat terrain_001_Mat tire_d_01_INST tirewall_d_001_INST",
+  stone: "E_Flowerbed_001_INST M_fireplace_001 M_pot_001 dc_cliff_001_INST hr_rock_001_1_Mat",
+  wire: "fencewire_diffuse_01_Mat",
+  wood: "CoconutPalm_01_INST M_desk_001 M_furniture_004 M_furniture_005 M_furniture_007 M_ladder_003 Pallat_01_mat WoodBox_01_INST WoodBox_Diffuse_03_INST WoodPlates_d_001_INST aidbox_d_001_INST ammobox_d_001_INST barrel_diffuse_01_INST bh_build_002_INST bhd_wood_fence_01_inst bobranch_d_001_INST coconutpalm003_D01_Ins dc_chair_001_INST dc_s2sign_001_INST dc_s2sign_002_INST dc_sign_001_INST dc_table_001_INST dc_window_001_Mat dc_window_002_INST dc_window_004_INST dc_window_005_INST dc_window_007_1_INST dc_window_011_INST dc_wood_001_INST deserttree_diffuse_01_INST desk_d_001_INST door_001_1_INST door_002_INST dooryk_d_001_INST fencecon_diffuse_01_INST gst_wood_003_INST st_box_INST st_clothespin_001_INST st_dcsign_001_INST st_dcsign_003_INST st_dcsign_004_INST st_dcsign_005_INST st_fruitbox_003_h_Mat st_mop_001_h_INST tutowoodwall_d_001_INST tutowoodwall_d_002_INST ul_door_001_INST ul_door_002_INST"
+};
+var SF2_PHYS = null;
+function sf2PhysId(name) {
+  if (!SF2_PHYS) {
+    SF2_PHYS = /* @__PURE__ */ new Map();
+    for (const [c, l] of Object.entries(SF2_PHYS_SRC)) for (const n2 of l.split(" ")) SF2_PHYS.set(n2, TRI_SURFACES.indexOf(c));
+  }
+  const n = name || "";
+  return SF2_PHYS.get(n) ?? SF2_PHYS.get(n.replace(/_\d+$/, "")) ?? 0;
+}
+__name(sf2PhysId, "sf2PhysId");
 function sf2TriMap(def) {
   return Object.assign({
     indoor: false,
@@ -17840,7 +17969,7 @@ function sf2TriMap(def) {
       const gltf = await apexGLTF(bin);
       if (this.mirror !== false) gltf.scene.scale.z = -1;
       gltf.scene.updateMatrixWorld(true);
-      const pos = [], idx = [], ramps = [], v = new THREE.Vector3(), box = new THREE.Box3(), size = new THREE.Vector3(), all = new THREE.Box3();
+      const pos = [], idx = [], tm = [], ramps = [], v = new THREE.Vector3(), box = new THREE.Box3(), size = new THREE.Vector3(), all = new THREE.Box3();
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return;
         const ex = /* @__PURE__ */ __name((k) => o.userData[k] || o.parent && o.parent.userData[k], "ex");
@@ -17862,6 +17991,8 @@ function sf2TriMap(def) {
             const b0 = pos.length / 3;
             for (const v2 of q) pos.push(v2.x, v2.y, v2.z);
             idx.push(b0, b0 + 1, b0 + 2, b0 + 2, b0 + 1, b0 + 3, b0, b0 + 2, b0 + 1, b0 + 2, b0 + 3, b0 + 1);
+            const sid2 = sf2PhysId(o.material && o.material.name);
+            tm.push(sid2, sid2, sid2, sid2);
             return;
           }
         }
@@ -17873,15 +18004,19 @@ function sf2TriMap(def) {
         const I = /* @__PURE__ */ __name((i) => g.index ? g.index.getX(i) : i, "I"), n3 = g.index ? g.index.count : P.count;
         for (let i = 0; i + 2 < n3; i += 3) if (flip) idx.push(base + I(i), base + I(i + 2), base + I(i + 1));
         else idx.push(base + I(i), base + I(i + 1), base + I(i + 2));
+        const sid = sf2PhysId(Array.isArray(o.material) ? "" : o.material && o.material.name);
+        for (let i = 0; i + 2 < n3; i += 3) tm.push(sid);
       });
       const TS = d.meta.terrains || (d.meta.terrain ? [d.meta.terrain] : []), tgeos = TS.map(sf2TerrainGeo);
       for (const tgeo of tgeos) {
         const TP = tgeo.attributes.position, TI = tgeo.index, base = pos.length / 3;
         for (let i = 0; i < TP.count; i++) pos.push(TP.getX(i), TP.getY(i), TP.getZ(i));
         for (let i = 0; i < TI.count; i++) idx.push(base + TI.getX(i));
+        const gid = TRI_SURFACES.indexOf("ground");
+        for (let i = 0; i + 2 < TI.count; i += 3) tm.push(gid);
         all.union(tgeo.boundingBox);
       }
-      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, "concrete");
+      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, "concrete", new Uint8Array(tm));
       this._navKeyBase = "sf2|" + (this.mirror !== false) + "|" + soupHash(sP, sI);
       if (this.mirror !== false && !d.meta.mirrored) {
         for (const st of d.meta.starts) {
@@ -28038,8 +28173,10 @@ var Match = class _Match {
     this._roundBanner(winner, reason);
   }
   /* ------------------------------ combat ------------------------------ */
-  // Hitscan through the whole intersection list: penetrable cover (wood, glass) weakens the round,
-  // and high-penetration weapons carry on THROUGH bodies (sniper: two bodies at -50% each → collateral kills).
+  // Hitscan through the whole intersection list. v68m SF2's penetration (user 12-04 2A): the round carries the gun's PenetrationPower;
+  // every wall, crate or body it goes through takes off its material's ReducePower per cm crossed (04_collision PEN) and one of the
+  // gun's MaxPenetrationCount, and what is left scales the damage (remaining ÷ full power). On the triangle maps the soup is asked for
+  // the wall's far side (exitAfter) and then for what lies beyond it; a box's thickness is where the ray leaves it.
   fireBullet(shooter, origin, dir, def, opts = {}) {
     const range = def.range || 150, pellet = opts.pellet !== void 0;
     const hits = this.collision.raycastAll(origin, dir, range);
@@ -28062,25 +28199,71 @@ var Match = class _Match {
     if (rew) this.net.restore(rew);
     hits.sort((a, b) => a.t - b.t);
     if (shooter.isPlayer && (!pellet || opts.pellet === 0)) this.stats.shots++;
-    let power = Math.max(1, def.penetration || 0), bodies = def.kind === "sniper" ? 2 : def.kind === "lmg" ? 1 : 0, mult = opts.dmgK || 1, endT = range, hitPlayer = false, kills = 0;
-    let walls = 0, passed = 0;
+    const full = def.pen ? def.pen[0] : 100, k0 = opts.dmgK || 1, tris = this.collision.tris, terrain = this.collision.terrain;
+    let power = full, left = def.pen ? def.pen[1] : 1, endT = range, hitPlayer = false, kills = 0, walls = 0, passed = 0, hollow = 0;
     const cam = this.camera.position, loudShooter = shooter.isPlayer || origin.distanceTo(cam) < 45, fx = !pellet || opts.pellet < 3;
-    for (const h of hits) {
+    const next = /* @__PURE__ */ __name((i, t0) => {
+      const p = TMP_V2.copy(origin).addScaledVector(dir, t0), nx = tris.raycast(p, dir, range - t0);
+      if (!nx) return;
+      const h = this.collision._triHit(origin, dir, { t: t0 + nx.t, n: nx.n, tri: nx.tri });
+      h.type = "world";
+      let j = i + 1;
+      while (j < hits.length && hits[j].t < h.t) j++;
+      hits.splice(j, 0, h);
+    }, "next");
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
       if (h.type === "world") {
-        const near = loudShooter || h.point.distanceTo(cam) < 30;
-        if (near && fx) this.effects.impact(h, !pellet || opts.pellet === 0);
-        if (h.material === "glass") {
-          mult *= 0.92;
-          continue;
+        const pc = PEN[h.pen || h.material] || PEN.concrete, near = loudShooter || h.point.distanceTo(cam) < 30;
+        if (near && fx && !pc.nofx) this.effects.impact(h, !pellet || opts.pellet === 0);
+        if (pc.never || h.collider === terrain || h.tri === void 0 && h.exit === void 0) {
+          endT = h.t;
+          break;
         }
-        if (h.penetrable && power > 0) {
-          power--;
-          mult *= 0.5;
-          walls++;
-          continue;
+        let thick = 0, tOut = h.t, counts = !pc.always && !pc.free;
+        if (pc.always) {
+        } else if (h.tri !== void 0) {
+          const sg = tris.facing(h.tri, dir);
+          if (hollow && sg === -hollow && pc.shell) {
+            thick = PEN_PANEL;
+            counts = false;
+            hollow = 0;
+          } else {
+            const tx = tris.exitAfter(origin, dir, h.t, h.tri, PEN_MAX);
+            if (tx >= 0) {
+              thick = tx - h.t;
+              tOut = tx;
+            } else if (pc.shell) {
+              thick = PEN_PANEL;
+              hollow = sg;
+            } else {
+              endT = h.t;
+              break;
+            }
+          }
+        } else {
+          const through = h.exit - h.t;
+          thick = pc.shell ? Math.min(through, 2 * PEN_PANEL) : h.penetrable ? Math.min(through, PEN_MAX) : through;
+          tOut = h.exit;
+          if (thick > PEN_MAX + 1e-3) {
+            endT = h.t;
+            break;
+          }
         }
-        endT = h.t;
-        break;
+        if (counts && left <= 0) {
+          endT = h.t;
+          break;
+        }
+        power -= (pc.r || 0) * thick * 100;
+        if (power <= 0) {
+          endT = h.t;
+          break;
+        }
+        if (counts) left--;
+        if (!pc.always) walls++;
+        if (tOut > h.t + 0.02 && near && fx && !pc.nofx) this.effects.impact({ point: origin.clone().addScaledVector(dir, tOut), normal: dir, material: h.material }, false);
+        if (h.tri !== void 0) next(i, tOut + 3e-3);
+        continue;
       }
       const point = origin.clone().addScaledVector(dir, h.t);
       if (h.target.spawnProtect > 0) {
@@ -28093,12 +28276,12 @@ var Match = class _Match {
         break;
       }
       const wasAlive = h.target.alive;
-      this.applyDamage(h.target, calcDamage(def, h.part, h.t, mult, this.apex), h.part, shooter, def, dir, point, { collateral: kills > 0, wall: walls > 0, pierce: passed > 0 });
+      this.applyDamage(h.target, calcDamage(def, h.part, h.t, k0 * power / full, this.apex), h.part, shooter, def, dir, point, { collateral: kills > 0, wall: walls > 0, pierce: passed > 0 });
       if (h.target.isPlayer) hitPlayer = true;
       if (wasAlive && !h.target.alive) kills++;
-      if (bodies > 0) {
-        bodies--;
-        mult *= 0.5;
+      power -= PEN_BODY * (PEN_PART[h.part] || 0.25) * 100;
+      if (left > 0 && power > 0) {
+        left--;
         passed++;
         continue;
       }
@@ -28116,7 +28299,7 @@ var Match = class _Match {
       const d2 = TMP_V3.copy(origin).addScaledVector(dir, t).distanceToSquared(cp);
       if (d2 < 1.96) c.ai.onSuppressed(origin);
     }
-    return { end: origin.clone().addScaledVector(dir, endT), dist: endT, hitPlayer };
+    return { end: origin.clone().addScaledVector(dir, endT), dist: endT, hitPlayer, walls, left: Math.max(0, power) / full };
   }
   // v25: muzzle flash and positional gunshot for a shot fired by anyone but the local player (remote humans) (v68k no tracer)
   thirdPersonShot(shooter, def, from, to, n = 1) {
@@ -31327,6 +31510,7 @@ var App = class {
     this.gpuIntegrated = integrated;
     this.gpuShort = this.gpuName.replace(/NVIDIA GeForce |AMD /g, "").replace(/Intel\(R\) /, "Intel ").replace(/ Graphics$/, "");
     setAutoQ(integrated ? "low" : "high");
+    setGpuIntegrated(integrated);
     this.autoCeil = AUTO_Q;
     if (!Settings.data.qV24) {
       Settings.data.quality = "auto";

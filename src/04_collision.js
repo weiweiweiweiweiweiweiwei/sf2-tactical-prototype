@@ -59,7 +59,7 @@ class Terrain {
     }
   }
 }
-const TERRAIN_G = { x: 0, z: 0 };
+const TERRAIN_G = { x: 0, z: 0 }, TRI_P = new THREE.Vector3();
 
 /* =====================================================================
    v60 TRIANGLE COLLISION — a map's real geometry (the Apex maps) instead of boxes: true slopes, thin props and door frames
@@ -69,7 +69,22 @@ const TERRAIN_G = { x: 0, z: 0 };
    ===================================================================== */
 const FLOOR_NY = 1 / Math.hypot(1, MAX_SLOPE), FLOOR_SKIN = 0.5;
 const TRI_SLIDE = [[0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05], [0.035, 0.035], [-0.035, 0.035], [0.035, -0.035], [-0.035, -0.035]]; // nudges off a steep slope
-const TRI_SURFACES = ['concrete', 'metal', 'wood', 'sand', 'glass']; // per-triangle surface ids of a packed map (tools/blender/skulltown_export.py)
+// per-triangle surface ids: 0–4 a packed Apex map's (tools/blender/skulltown_export.py), the rest v68m SF2's physical materials (07x_sf2maps SF2_PHYS)
+const TRI_SURFACES = ['concrete', 'metal', 'wood', 'sand', 'glass', 'fabric', 'plastic', 'stone', 'grass', 'paper', 'glassproof', 'metalthin', 'wire', 'decal', 'ground'];
+const TRI_FX = { fabric: 'carpet', plastic: 'concrete', stone: 'concrete', paper: 'carpet', glassproof: 'glass', metalthin: 'metal', wire: 'metal', decal: 'concrete', ground: 'sand' }; // → the impact / footstep surface
+/* v68m bullet penetration the SF2 way (user 12-04 2A; docs/research/sf2/penetration-shake-corpse-score.md): SFPhysicalMaterialProperty per
+   material — r = ReducePower, taken off the round's PenetrationPower per cm crossed; never / always = PenetrateType. shell: a board or a hollow
+   thing (a crate is two boards): a face with no back within PEN_MAX counts as one PEN_PANEL board. free: nothing to speak of (cloth,
+   leaves, paper) — no penetration used up. Thicker than PEN_MAX (SF2's ThicknessForPenetrate 18 UU = 46 cm) stops any round. */
+const PEN = {
+  concrete: { r: 10 }, plaster: { r: 10 }, sand: { r: 1 }, sandbag: { r: 1 }, snow: { r: 1 },
+  wood: { r: 4, shell: true }, plastic: { r: 3, shell: true }, fabric: { r: 0.1, shell: true, free: true }, carpet: { r: 0.1, shell: true, free: true },
+  paper: { r: 0.1, shell: true, free: true }, grass: { r: 0.1, shell: true, free: true },
+  glass: { always: true }, wire: { always: true }, decal: { always: true, nofx: true },
+  metal: { never: true }, metalthin: { never: true }, stone: { never: true }, glassproof: { never: true }, ground: { never: true }, // (ground: a map's terrain)
+};
+const PEN_MAX = 0.46, PEN_PANEL = 0.025, PEN_BODY = 3.8; // m, m, SF2's Body ReducePower
+const PEN_PART = { head: 0.2, chest: 0.3, stomach: 0.28, thigh: 0.15, shin: 0.12, foot: 0.1 }; // m a round crosses (the hitboxes are wider boxes)
 class TriSoup {
   constructor(pos, idx, material = 'concrete', mats = null) { // mats: optional Uint8Array of TRI_SURFACES ids, one per triangle
     const n = idx.length / 3, v = new Float32Array(n * 9), nrm = new Float32Array(n * 3), bb = new Float32Array(n * 6), cls = new Uint8Array(n), tm = new Uint8Array(n);
@@ -99,7 +114,14 @@ class TriSoup {
     for (let t = 0; t < m; t++) each(t, (k) => { const e = this.cells.get(k); this.refs[e[0] + e[1]++] = t; });
     this.C = C; this.mark = new Uint32Array(m); this.stamp = 0;
   }
-  matOf(t) { return this.tmat && t >= 0 ? TRI_SURFACES[this.tmat[t]] || this.material : this.material; }
+  matOf(t) { const k = this.penOf(t); return TRI_FX[k] || k; } // the surface effects and footsteps know
+  penOf(t) { return this.tmat && t >= 0 ? TRI_SURFACES[this.tmat[t]] || this.material : this.material; } // v68m the PEN class
+  facing(t, d) { const i = t * 3; return this.nrm[i] * d.x + this.nrm[i + 1] * d.y + this.nrm[i + 2] * d.z > 0 ? 1 : -1; } // its winding seen along d
+  // v68m the far side of the solid a ray entered at triangle `tri` (distance t0): the nearest face wound the other way within len → its distance, or −1
+  exitAfter(o, d, t0, tri, len) {
+    const s0 = this.facing(tri, d), p = TRI_P.copy(o).addScaledVector(d, t0), h = this.raycast(p, d, len, (t) => this.facing(t, d) !== s0);
+    return h ? t0 + h.t : -1;
+  }
   // every triangle whose cell overlaps the xz rectangle, once
   each(minX, minZ, maxX, maxZ, fn) {
     const C = this.C, s = ++this.stamp, mk = this.mark;
@@ -167,7 +189,7 @@ class TriSoup {
     return best === -Infinity ? null : best;
   }
   // first triangle along a ray (2D DDA over the grid) → { t, n: [nx, ny, nz] } or null
-  raycast(o, d, maxDist) {
+  raycast(o, d, maxDist, accept = null) { // (v68m accept(tri): only triangles it passes)
     const C = this.C, ax = Math.abs(d.x), az = Math.abs(d.z), v = this.v;
     let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1;
     const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1, tdx = ax > 1e-9 ? C / ax : Infinity, tdz = az > 1e-9 ? C / az : Infinity;
@@ -177,7 +199,7 @@ class TriSoup {
       const e = this.cells.get((ix + 4096) * 8192 + (iz + 4096));
       if (e) for (let j = e[0], end = e[0] + e[1]; j < end; j++) {
         const t = this.refs[j]; if (mk[t] === s) continue; mk[t] = s;
-        const h = rayTri(v, t * 9, o, d, best); if (h >= 0 && h < best) { best = h; hit = t; }
+        const h = rayTri(v, t * 9, o, d, best); if (h >= 0 && h < best && (!accept || accept(t))) { best = h; hit = t; }
       }
       const tExit = Math.min(tmx, tmz);
       if (hit >= 0 && best <= tExit) break;
@@ -397,7 +419,7 @@ class CollisionWorld {
       }
     }
     if (tmin < 0 || tmin > maxDist || ax < 0) return null;
-    return { t: tmin, axis: ax, sign: sg };
+    return { t: tmin, axis: ax, sign: sg, t2: tmax }; // (v68m t2: where the ray leaves the box)
   }
 
   static rayConvex(o, d, planes, maxDist) {
@@ -415,7 +437,7 @@ class CollisionWorld {
 
   _hitFromBox(o, d, b, h) {
     const normal = new THREE.Vector3(); normal.setComponent(h.axis, h.sign);
-    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal, collider: b, material: b.material, penetrable: b.penetrable };
+    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal, collider: b, material: b.material, penetrable: b.penetrable, exit: h.t2 };
   }
 
   // 2D DDA over the xz grid; visit(list, tExit) returns true to stop.
@@ -449,7 +471,7 @@ class CollisionWorld {
 
   _triHit(o, d, h) { // a TriSoup hit as a raycast result (normal facing the ray)
     const n = new THREE.Vector3(h.n[0], h.n[1], h.n[2]); if (n.dot(d) > 0) n.negate();
-    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), penetrable: false };
+    return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), pen: this.tris.penOf(h.tri), tri: h.tri, penetrable: false };
   }
   raycast(o, d, maxDist, ignorePenetrable = false) {
     let best = null, bestT = maxDist, terrT = -1, triH = null;
@@ -766,4 +788,4 @@ class CharacterMotor {
   }
 }
 
-export { CharacterMotor, CollisionWorld, MAX_SLOPE, Terrain, TriSoup, triBox, triHeight };
+export { CharacterMotor, CollisionWorld, MAX_SLOPE, PEN, PEN_BODY, PEN_MAX, PEN_PANEL, PEN_PART, Terrain, TRI_SURFACES, TriSoup, triBox, triHeight };

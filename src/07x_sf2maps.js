@@ -1,5 +1,5 @@
 import { b64bytes, THREE } from './01_core.js';
-import { TriSoup } from './04_collision.js';
+import { TRI_SURFACES, TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
 import { apexGLTF } from './07u_apex.js';
 import { TriGround } from './07w_skulltown.js';
@@ -89,6 +89,17 @@ function sf2LightOf(src) {
 }
 const SF2_BLACK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); SF2_BLACK.needsUpdate = true;
 const SF2_WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); SF2_WHITE.needsUpdate = true;
+// v68m SF2's maps take their light from the bake (SF2_LMD), so a diffuse-only Lambert draws the same picture as PBR (GGX highlights, the
+// sky probe, normal maps) for 27–35 % less GPU on an Intel iGPU (user 12-04 1A, tools/_maplite.mjs: Desert Camp 40 → 26 ms a frame)
+const SF2_LITE_KEEP = ['map', 'alphaMap', 'aoMap', 'aoMapIntensity', 'emissive', 'emissiveMap', 'emissiveIntensity', 'side', 'transparent', 'opacity', 'alphaTest', 'alphaHash', 'depthWrite', 'depthTest',
+  'blending', 'blendSrc', 'blendDst', 'blendEquation', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'name', 'visible', 'fog', 'premultipliedAlpha', 'toneMapped'];
+function sf2Lite(mt) {
+  if (!mt || !mt.isMeshStandardMaterial) return mt;
+  const L = new THREE.MeshLambertMaterial({ color: mt.color.clone() });
+  for (const k of SF2_LITE_KEEP) if (mt[k] !== undefined) L[k] = mt[k] && mt[k].isColor ? mt[k].clone() : mt[k];
+  L.userData = Object.assign({}, mt.userData); return L;
+}
+const SF2_SZ = new THREE.Vector3(), SF2_SC = new THREE.Vector3();
 // v65z one draw for a material on one light-sheet pair: the placements in world space, plus what the material reads — lmUv (the sheets'
 // uv), lmN / lmM (NormalizedAverageColor and DirectionalMax: the ScaleVectors, × the sheets when lmT is 1; the per-vertex samples
 // when 0) — lit as UE3 does its directional bake: NormalizedAverageColor × Σ DirectionalMax_i · max(0, n·B_i)² over the HL2 basis B_i,
@@ -137,8 +148,8 @@ function sf2Merge(list, sheets, def) {
   geo.setIndex(new THREE.BufferAttribute(I, 1)); geo.computeBoundingSphere(); geo.computeBoundingBox();
   let mat = m0.material;
   if (lit) {
-    mat = mat.clone(); if (mat.normalMap && !mat.userData.dxFlip) { mat.normalScale.y = -mat.normalScale.y; mat.userData.dxFlip = true; } // (v65z UE3's normal maps are DirectX-style: green points down)
-    const sN = (tex && sheets[tex]) || SF2_WHITE, sM = (tmax && sheets[tmax]) || SF2_WHITE, k = (def.lmK ?? Math.PI) * 1.2; mat.envMapIntensity = def.lmEnv ?? 0.1; // (the bake is the ambient: the sky probe on top washed it blue)
+    mat = sf2Lite(mat); // (v68m Lambert: no normal map — v65z flipped UE3's DirectX-style ones — no sky probe)
+    const sN = (tex && sheets[tex]) || SF2_WHITE, sM = (tmax && sheets[tmax]) || SF2_WHITE, k = (def.lmK ?? Math.PI) * 1.2;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.sf2Nac = { value: sN }; sh.uniforms.sf2Max = { value: sM }; sh.uniforms.sf2LmK = { value: k }; sh.uniforms.sf2Cap = { value: def.lmCap || 0 };
       sh.vertexShader = 'attribute vec2 lmUv;\nattribute vec3 lmN;\nattribute vec3 lmM;\nattribute float lmT;\nvarying vec2 vLmUv;\nvarying vec3 vLmN;\nvarying vec3 vLmM;\nvarying float vLmT;\n'
@@ -149,7 +160,10 @@ function sf2Merge(list, sheets, def) {
     mat.customProgramCacheKey = () => 'sf2lmd';
   }
   const out = new THREE.Mesh(geo, mat); out.name = m0.name.replace(/_\d+$/, '') + ' ×' + list.length + (tex ? ' @' + tex.split('/')[1] : '');
-  out.castShadow = true; out.receiveShadow = true; out.matrixAutoUpdate = false;
+  // v68m small props (grass, sandbags, lamps, boxes under 1.6 m corner to corner) cast no live sun shadow: the bake has theirs, and the
+  // shadow pass drew every merged mesh a second time (Desert Camp: 541 → 332 draws a frame without map shadows)
+  let big = 0; for (const { m, src } of list) { const g = src.geometry; if (!g.boundingBox) g.computeBoundingBox(); big = Math.max(big, g.boundingBox.getSize(SF2_SZ).multiply(SF2_SC.set(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z))).length()); }
+  out.castShadow = big > 1.6; out.receiveShadow = true; out.matrixAutoUpdate = false; out.userData.sf2Big = big;
   return out;
 }
 
@@ -204,8 +218,8 @@ function sf2TerrainGeo(T) {
 async function sf2TerrainMesh(T, geo, def) {
   const tex = await Promise.all(T.layers.map((L) => (L.tex ? new THREE.TextureLoader().loadAsync(L.tex) : null)));
   for (const t of tex) if (t) { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
-  const black = SF2_BLACK, L = T.layers, mat = new THREE.MeshStandardMaterial({ map: tex[0] || black, roughness: 0.95, metalness: 0 });
-  const fb = def.lmFallback || [0.3, 0.3, 0.3], k = def.lmK ?? Math.PI; mat.envMapIntensity = def.lmEnv ?? 0.1;
+  const black = SF2_BLACK, L = T.layers, mat = new THREE.MeshLambertMaterial({ map: tex[0] || black }); // (v68m was Standard, roughness 0.95: the same diffuse look)
+  const fb = def.lmFallback || [0.3, 0.3, 0.3], k = def.lmK ?? Math.PI;
   mat.onBeforeCompile = (sh) => {
     for (let i = 1; i < 4; i++) sh.uniforms['tL' + i] = { value: tex[i] || black };
     sh.uniforms.tS = { value: new THREE.Vector4(...[0, 1, 2, 3].map((i) => (L[i] ? L[i].scale : 4))) };
@@ -242,7 +256,7 @@ function sf2Decals(list, dtex) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals();
     const base = { map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
     const mod = qs[0].blend === 'Modulate', mt = mod ? new THREE.MeshBasicMaterial({ ...base, fog: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor })
-      : qs[0].unlit ? new THREE.MeshBasicMaterial(base) : new THREE.MeshStandardMaterial({ ...base, roughness: 1, metalness: 0 });
+      : qs[0].unlit ? new THREE.MeshBasicMaterial(base) : new THREE.MeshLambertMaterial(base); // (v68m was Standard, roughness 1)
     const m = new THREE.Mesh(g, mt); m.name = 'decal_' + k; m.renderOrder = 1; m.receiveShadow = !mod; m.userData.noRay = true; out.push(m);
   }
   return out;
@@ -277,6 +291,28 @@ class Sf2Riser {
   applyNet(s) { if (s && s.length) this.t = +s[0] || 0; }
 }
 
+// <sf2-phys> tools/sf2_physmat.py: material name → penetration class (04_collision PEN); anything not listed is concrete
+const SF2_PHYS_SRC = {
+  decal: 'MP_VolumeLight M_Env_thick_Smoke_02 az_decal_001_Inst b_roaddecal_003_D01_Mat dc_decal_001_Mat decaltuto_d_001_Mat et_dcdecal_010_mat sh_decal_003_Mat tdecal_002_Mat',
+  fabric: 'K511_003_INST Kraz_hood_01_INST M_fabric_002_INST M_fabroc_002_INST camouflage_001_Mat dc_window_003_INST dc_window_006_INST e_carpets001_Inse_carpets001 package_d_002_Mat sr_fabric_001_INST st_fabric_001_INST st_scawning_001_INST st_scawning_003_INST st_washing_002_INST st_washing_003_INST',
+  glass: 'BHD_window004_M M_oillamp_002 bottle_diffuse_01_INST mantion_window01_D01_Ins msq_window_002_INST st_junkglass004_h_Mat tr_glass_001 ul_window_001_INST',
+  grass: 'CoconutPalm_02_mat_INST Grass_01_mat bhd_banner_01_inst coconutpalm005_D01_Ins dc_flowerpot_001_INST deserttreeleap_diffuse_01_Mat grassnew_d_001_Mat_INST grassnew_d_002_Mat_INST newweed_d_001_Mat palmleaf_d_001_INST rf_grass001_D01_Mat st_bmglass_002_Mat_interactive_INST st_bmtree_003_mat',
+  metal: 'AntennaSatelite_01_INST Boiler_Diffuse_01_INST Bucket_diffuse_01_INST DC_humvee_001_INST DC_ladder_001_INST Drum_02_INST E_Irongate_001_INST GoldBar_d_001_Mat GoldPack_d_001_inst HUMVEE_d_fire_INST HUMVEE_d_inside_INST HUMVEE_d_insidefire_INST K511_001_INST Kraz_01_INST M_Framenamo_001 M_Shelf_001 M_frame006_INST M_fridge_001 M_lamp_002_INST M_lamp_004_INST M_lamp_005_INST M_lamp_006_INST M_lamp_007 M_lamp_008_INST M_oillamp_001 M_platform_002 M_pokframe_001 M_prison_door_003 M_transmit_003 M_ulamp_001_INST M_washer_001 Mi_ladder001_D01_Ins S_generator_002_Ins Stryker_01_mat TW_Satellite_Antenna_001_MAT TW_Satellite_Trigger_001_MAT TW_Satellite_Trigger_White_MAT TW_Watchtower_001_INST ac_stair_001_INST airconout_d_003_INST airconout_diffuse_01_INST airconout_diffuse_02_INST ammobox002_D01_Ins az_chain_001_Inst bl_metal_002_1_INST bl_metal_002_INST bus_d_01_INST can_diffuse_01_INST can_diffuse_02_INST ceilingfan_Diffuse_01_INST compressor_d_001_INST container_diffuse_01_Mat dc_aircon_002_INST dc_fence_002_Mat dc_handger_001_INST dc_stair_004_1_Mat dc_stair_004_3_INST dcnew_stair_001_INST door_003_INST door_005_Mat drum_01_INST excavator_d_001_Mat fencepole_diffuse_01_INST fencewire_diffuse_02_INST fmradio_d_001_INST fusebox_d_01_INST fuseboxwire_d_001_Mat highframe_004_INST iraqsign_d_007_INST iraqsign_d_008_INST kitbox_01_INST krazfire_diffuse_01_INST lamp011_D01_Ins m_bottompanel001_Ins m_ceilingduct001_Ins m_metalwall001_Mat metalbarrier_d_001_INST metalfloor001_D01_Ins mk1_d_001_INST mk1_d_002_INST mk1rail_d_001_INST mk1wheel_d_001_INST ms_stair001_INST msq_lamp_001_mat newpipe_d_001_Mat p_framedoor001_Mat p_metaldoor001_Mat p_shower001_Ins ph_d_frame001_Mat_01 ph_frame001_Ins pickupfire_d_001_INST plate_d_003_Mat plate_d_004_Mat radar2_d_001_INST rf_door001_D01_Ins sh_bmpipe_006_INST sh_door_004_INST sh_door_009_INST sh_wall_016_Mat sl_brick_003_Mat sl_metal_001_Mat sl_metal_003_Mat st_bmmotor_006_Mat st_can03_INST st_electronic_002_h_INST st_electronic_003_h_INST st_hornspeaker_001_h_INST st_junk_004_h_INST st_lamp_009_h st_locker_001_INST st_locker_002_INST st_locker_003_INST st_machine_002_hINST st_scaffold_001_h_INST st_sctelegraphlight_001_mat st_serachlight_001_mat st_shelf_001_h_INST st_slamp_001_mat st_steelchair_001_h_INST st_telegraph_001_INST st_ventilator_001_INST st_ventilator_001b_mat st_ventilator_001c_mat trashcan_diffuse_01_INST tw_build_001_INST tw_metal_01_INST tw_metal_02_INST vent_diffuse_01_INST vt_ground_006_INST vt_metal_001_Mat_INST vt_metal_003_INST vt_metal_006__INST vt_sigh_003_INST vt_sigh_004_INST waterpipe_d_001_Mat watertank_diffuse_01_Mat',
+  metalthin: 'ac_ground_004_Mat br_metal_002_Mat',
+  paper: 'M_paperbox_001 M_paperbox_002 M_skydecal_002 st_fruitbox_002_h_INST st_milk_INST st_paperbox_001_h_INST',
+  plastic: 'M_detergent_001 bigbottle_d_001_inst handflare_d_001_INST line_d_001_mat plasticdrum_d_01_INST slumwire_d_001_Mat st_fruitbox_001_h_Mat st_fruitbox_001y_mat vt_wire_002_Mat',
+  sand: 'HescoBarrier_d_001_INST Sandbag_diffuse_01_INST TW_ground_001_Mat cementbag_d_001_INST dirtcv_01_mat m_landscape002_Mat terrain_001_Mat tire_d_01_INST tirewall_d_001_INST',
+  stone: 'E_Flowerbed_001_INST M_fireplace_001 M_pot_001 dc_cliff_001_INST hr_rock_001_1_Mat',
+  wire: 'fencewire_diffuse_01_Mat',
+  wood: 'CoconutPalm_01_INST M_desk_001 M_furniture_004 M_furniture_005 M_furniture_007 M_ladder_003 Pallat_01_mat WoodBox_01_INST WoodBox_Diffuse_03_INST WoodPlates_d_001_INST aidbox_d_001_INST ammobox_d_001_INST barrel_diffuse_01_INST bh_build_002_INST bhd_wood_fence_01_inst bobranch_d_001_INST coconutpalm003_D01_Ins dc_chair_001_INST dc_s2sign_001_INST dc_s2sign_002_INST dc_sign_001_INST dc_table_001_INST dc_window_001_Mat dc_window_002_INST dc_window_004_INST dc_window_005_INST dc_window_007_1_INST dc_window_011_INST dc_wood_001_INST deserttree_diffuse_01_INST desk_d_001_INST door_001_1_INST door_002_INST dooryk_d_001_INST fencecon_diffuse_01_INST gst_wood_003_INST st_box_INST st_clothespin_001_INST st_dcsign_001_INST st_dcsign_003_INST st_dcsign_004_INST st_dcsign_005_INST st_fruitbox_003_h_Mat st_mop_001_h_INST tutowoodwall_d_001_INST tutowoodwall_d_002_INST ul_door_001_INST ul_door_002_INST',
+};
+// </sf2-phys>
+let SF2_PHYS = null; // name → TRI_SURFACES id
+function sf2PhysId(name) {
+  if (!SF2_PHYS) { SF2_PHYS = new Map(); for (const [c, l] of Object.entries(SF2_PHYS_SRC)) for (const n of l.split(' ')) SF2_PHYS.set(n, TRI_SURFACES.indexOf(c)); }
+  const n = name || ''; return SF2_PHYS.get(n) ?? SF2_PHYS.get(n.replace(/_\d+$/, '')) ?? 0; // (0 concrete)
+}
+
 function sf2TriMap(def) {
   return Object.assign({
     indoor: false, killOutside: false, traversal: false, navClimb: 0.45, navGrid: 1, bodyRadius: 0.25, underFloorAirOnly: true, acoustics: 'indoor', ambience: 'warehouse',
@@ -294,7 +330,7 @@ function sf2TriMap(def) {
       if (this.mirror !== false) gltf.scene.scale.z = -1;
       gltf.scene.updateMatrixWorld(true);
       // collision: every mesh's world triangles (instances share geometry), the sky dome and other huge shells out
-      const pos = [], idx = [], ramps = [], v = new THREE.Vector3(), box = new THREE.Box3(), size = new THREE.Vector3(), all = new THREE.Box3();
+      const pos = [], idx = [], tm = [], ramps = [], v = new THREE.Vector3(), box = new THREE.Box3(), size = new THREE.Vector3(), all = new THREE.Box3();
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return;
         const ex = (k) => o.userData[k] || (o.parent && o.parent.userData[k]); // (glTF node extras: on the node, or its group)
@@ -302,11 +338,13 @@ function sf2TriMap(def) {
         box.setFromObject(o); if (box.getSize(size).length() > 300) { o.userData.sky = true; return; }
         all.union(box);
         if (this.rampStairs && this.rampStairs.test(o.name)) { const q = sf2StairRamp(o); if (q) { // (v65z this stair's ramp, both windings: up whichever way the mesh faces)
-          ramps.push(q); const b0 = pos.length / 3; for (const v2 of q) pos.push(v2.x, v2.y, v2.z); idx.push(b0, b0 + 1, b0 + 2, b0 + 2, b0 + 1, b0 + 3, b0, b0 + 2, b0 + 1, b0 + 2, b0 + 3, b0 + 1); return; } }
+          ramps.push(q); const b0 = pos.length / 3; for (const v2 of q) pos.push(v2.x, v2.y, v2.z); idx.push(b0, b0 + 1, b0 + 2, b0 + 2, b0 + 1, b0 + 3, b0, b0 + 2, b0 + 1, b0 + 2, b0 + 3, b0 + 1);
+          const sid = sf2PhysId(o.material && o.material.name); tm.push(sid, sid, sid, sid); return; } }
         const g = o.geometry, P = g.attributes.position, base = pos.length / 3, flip = o.matrixWorld.determinant() < 0; // (a mirrored node: its triangles wound the other way round)
         for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z); }
         const I = (i) => (g.index ? g.index.getX(i) : i), n3 = g.index ? g.index.count : P.count;
         for (let i = 0; i + 2 < n3; i += 3) if (flip) idx.push(base + I(i), base + I(i + 2), base + I(i + 1)); else idx.push(base + I(i), base + I(i + 1), base + I(i + 2));
+        const sid = sf2PhysId(Array.isArray(o.material) ? '' : o.material && o.material.name); for (let i = 0; i + 2 < n3; i += 3) tm.push(sid); // v68m its SF2 physical material (penetration, impacts, footsteps)
       });
       // v65z the map's UE3 Terrain (its ground, tower / Cannon): into the soup and the bounds; drawn in build()
       const TS = d.meta.terrains || (d.meta.terrain ? [d.meta.terrain] : []), tgeos = TS.map(sf2TerrainGeo); // (v65z every Terrain: Desert Camp's two outer dunes)
@@ -314,9 +352,10 @@ function sf2TriMap(def) {
         const TP = tgeo.attributes.position, TI = tgeo.index, base = pos.length / 3;
         for (let i = 0; i < TP.count; i++) pos.push(TP.getX(i), TP.getY(i), TP.getZ(i));
         for (let i = 0; i < TI.count; i++) idx.push(base + TI.getX(i));
+        const gid = TRI_SURFACES.indexOf('ground'); for (let i = 0; i + 2 < TI.count; i += 3) tm.push(gid); // (SF2's terrain layers are Sand / Soil: sand to the feet, never shot through)
         all.union(tgeo.boundingBox);
       }
-      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, 'concrete');
+      const sP = new Float32Array(pos), sI = new Uint32Array(idx), soup = new TriSoup(sP, sI, 'concrete', new Uint8Array(tm));
       this._navKeyBase = 'sf2|' + (this.mirror !== false) + '|' + soupHash(sP, sI); // (v68c the baked nav's key: these exact triangles)
       if (this.mirror !== false && !d.meta.mirrored) { // (once per page: the starts' z and facing, the ladders' z)
         for (const st of d.meta.starts) { st.pos[2] = -st.pos[2]; st.yaw = Math.PI - st.yaw; }

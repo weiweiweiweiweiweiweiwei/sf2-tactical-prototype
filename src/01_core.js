@@ -684,6 +684,10 @@ const TYPE_TUNING = { // spread growth / movement penalties per weapon family
   pistol: { kind: 'pistol', bloomPerShot: 0.0065, bloomMax: 0.03, spreadMove: 0.028, adsMoveSpread: 0.018, spreadSprint: 0.06, spreadAir: 0.1, spreadPerShot: 0.018, spreadMax: 0.06, adsBloomMult: 0.5, spreadRecover: 6, noise: 30, reloadSounds: [[0.18, 'magout_p'], [0.58, 'magin_p'], [0.84, 'slide']], kick: { z: 0.035, y: 0.01, rx: 0.14 }, adsMove: 0.85 }, // v54 '_p': pistol recordings
 };
 
+/* v68m SF2's PenetrationPower / MaxPenetrationCount (user 12-04 2A; docs/research/sf2/penetration-shake-corpse-score.md): by class
+   (SFCWeapon*Base), a few guns their own. Apex guns by their class; the Kraber like the Barrett. Used by Match.fireBullet with 04_collision PEN. */
+const PEN_TYPE = { pistol: [20, 1], smg: [76, 1], assault: [100, 1], shotgun: [76, 2], sniper: [120, 2], lmg: [1000, 2] };
+const PEN_GUN = { awp: [500, 2], cheytac_m200: [900, 2], barrett: [1000, 3], apex_kraber: [1000, 3], m14ebr: [450, 2], scarhdmr: [450, 2] };
 function compileWeapon(id, s) {
   const t = TYPE_TUNING[s.type];
   const auto = s.auto ?? (s.type === 'assault' || s.type === 'smg' || s.type === 'lmg');
@@ -692,7 +696,7 @@ function compileWeapon(id, s) {
     id, name: s.name, kind: t.kind, type: s.type, slot: s.slot, model: s.model || id, modelUrl: s.modelUrl || null, desc: s.desc || '',
     mag: s.maxAmmo, reserve: s.maxAmmo * (s.reserveMult || (s.type === 'sniper' ? 5 : 4)), interval: s.fireRate, auto,
     damage: s.damageNear, damageNear: s.damageNear, damageFar: s.damageFar ?? s.damageNear, falloffStart: s.falloffStart ?? 1e6, falloffEnd: s.falloffEnd ?? 1e6 + 1,
-    pellets: s.pellets || 1, headKill: s.headKill ?? (s.type === 'sniper'), headMult: s.headMult || PART_MULT.head, range: s.range || 260, penetration: s.penetration || 0,
+    pellets: s.pellets || 1, headKill: s.headKill ?? (s.type === 'sniper'), headMult: s.headMult || PART_MULT.head, range: s.range || 260, penetration: s.penetration || 0, pen: s.pen || PEN_GUN[id] || PEN_TYPE[s.type] || [100, 1],
     hipBase: s.hipSpread, adsBase: s.adsSpread, spreadBase: s.hipSpread, spreadCrouch: 0.8,
     recoil: { first: s.recoilPitch * 0.75, climb: s.recoilPitch, climbShots: 10, late: s.recoilPitch * 0.75, h: s.recoilYaw, hStart: 6, jitter: s.recoilYaw * 0.35 },
     recoilRecovery: s.recoilRecovery, adsFov: s.adsFov, vmAdsFov: s.vmAdsFov, vmHFov: s.vmHFov || 0, vmAdsHFov: s.vmAdsHFov || 0, adsVertical: s.adsVertical || 0, adsType: s.adsType, adsRecoilMult: 1, adsSpeed: s.adsSpeed || (s.type === 'smg' ? 24 : 20),
@@ -1056,7 +1060,7 @@ const BOT_POOLS = {
 
 // Match rules (state-machine classes live in the match module).
 const RULES = {
-  tdm: { name: '團隊死鬥', desc: '陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）', unit: '分', targets: [1000, 2500, 5000, 10000], times: [0], timeUnit: 'min', def: { target: 5000, time: 0 } }, // v45: no time limit · v68l SF2's SFBaseTeamDeathGame GoalScore 5000 (user 12-04: rounds ended too soon)
+  tdm: { name: '團隊死鬥', desc: '陣亡 3 秒復活 · 先達到目標分數獲勝（爆頭 50 · 擊殺 30）· 10 分鐘時間到分數高的一隊獲勝', unit: '分', targets: [1000, 2500, 5000, 10000], times: [10], timeUnit: 'min', def: { target: 5000, time: 10 } }, // v68m SF2's SFBaseTeamDeathGame: GoalScore 5000, TimeLimit 10 min (user 12-04 1A 3A; was 1000 points, untimed)
   rounds: { name: '回合殲滅', desc: '陣亡本回合不復活 · 先贏得指定回合數', unit: '勝', targets: [5, 6, 7, 8, 9], times: [600], timeUnit: 'sec', def: { target: 6, time: 600 } }, // v45: SF2 先勝 rounds, 10 min a round
   relic: { name: '奪取戰', desc: '藍隊進攻奪取山丘聖物並運回撤離點 · 紅隊防守 · 回合制', unit: '勝', targets: [5, 6, 7, 8, 9], times: [600], timeUnit: 'sec', def: { target: 6, time: 600 } },
   tower: { name: '佔領模式', desc: 'SF2 原版 · 單一據點，開局 2 分鐘後開放 · 站上據點即佔領，佔領方 60 秒倒數，易手重新計時 · 倒數結束時佔領的一方獲勝 · 10 分鐘時限到看誰佔領', unit: '分', targets: [0], targetText: '倒數結束時佔領', times: [600], timeUnit: 'sec', def: { target: 0, time: 600 } }, // v65z SFCaptureGame
@@ -1178,7 +1182,7 @@ const Settings = {
         lobby.ruleCfg = Object.assign({}, this.data.lobby.ruleCfg, (s.lobby && s.lobby.ruleCfg) || {});
         lobby.opts = Object.assign({ pickup: true, killcam: true, ff: false }, lobby.opts); if (lobby.loadout > 2) lobby.loadout = 0; lobby.enemies = lobby.allies = Math.max(lobby.allies | 0, 1); // v45 room: N vs N
         if (!RULES[lobby.rule]) lobby.rule = 'tdm';
-        for (const [k, r] of Object.entries(RULES)) { const c = lobby.ruleCfg[k]; if (!c || !r.targets.includes(c.target) || !r.times.includes(c.time)) lobby.ruleCfg[k] = Object.assign({}, r.def); }
+        for (const [k, r] of Object.entries(RULES)) { const c = lobby.ruleCfg[k]; if (!c) { lobby.ruleCfg[k] = Object.assign({}, r.def); continue; } if (!r.targets.includes(c.target)) c.target = r.def.target; if (!r.times.includes(c.time)) c.time = r.def.time; } // (v68m each field on its own: a new time option keeps the picked target)
         const loadouts = Array.isArray(s.loadouts) && s.loadouts.length >= 3 ? s.loadouts.slice(0, 3) : this.data.loadouts; // v45: 5 sets → 3
         const loadoutsApex = Array.isArray(s.loadoutsApex) && s.loadoutsApex.length >= 3 ? s.loadoutsApex.slice(0, 3) : this.data.loadoutsApex;
         if (!s.tdm5k && lobby.ruleCfg.tdm && lobby.ruleCfg.tdm.target === 1000) lobby.ruleCfg.tdm.target = 5000; // v68l the old default (1000) moves to SF2's 5000 once; a target picked since stays
@@ -1213,6 +1217,9 @@ const Q_LABEL = { low: '低', medium: '中', high: '高', ultra: '極致' };
 // Settings 'auto' (v24 default): the governor's current preset — starts at high on a discrete GPU, low on an integrated one.
 let AUTO_Q = null;
 function setAutoQ(q) { AUTO_Q = q; } // (v62s ES modules: an importer cannot assign another module's binding — 17_app sets it through here)
+let GPU_IGPU = false; // v68m the browser draws on an integrated GPU (17_app reads it at start): maps that trade triangles for draw calls lean the other way
+function setGpuIntegrated(v) { GPU_IGPU = !!v; }
+function gpuIntegrated() { return GPU_IGPU; }
 function activeQuality() { const q = Settings.data.quality; return q === 'auto' ? (AUTO_Q || 'high') : (QUALITY[q] ? q : 'high'); }
 
 // Resolve a loadout into this mode's weapon list.
@@ -1280,4 +1287,4 @@ function loadoutDefs(mode, loadout) {
 
 
 export { b64bytes };
-export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, shotRng, sleep, weaponStats, wrapAngle };
+export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, setGpuIntegrated, gpuIntegrated, shotRng, sleep, weaponStats, wrapAngle };

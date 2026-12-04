@@ -1,6 +1,6 @@
 import { activeLoadouts, activeQuality, APEX, apexShield, BOT_POOLS, calcDamage, CANNON, CFG, clamp, FrameProfiler, FREEZE_TIME, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, MODES, nextFrame, PART_MULT, pick, POINTS, rand, RoomEnvironment, RULES, setGunSet, Settings, Sky, THREE, TMP_V1, TMP_V2, TMP_V3, WEAPON_DATABASE, WEAPON_DEFS, wrapAngle } from './01_core.js';
 import { CAO } from './03_textures.js';
-import { CharacterMotor, CollisionWorld } from './04_collision.js';
+import { CharacterMotor, CollisionWorld, PEN, PEN_BODY, PEN_MAX, PEN_PANEL, PEN_PART } from './04_collision.js';
 import { Effects, PhysicsWorld } from './05_physics_fx.js';
 import { MapBuilder } from './06_mapbuilder.js';
 import { MAPS } from './07_maps.js';
@@ -320,8 +320,10 @@ class Match {
   clientRoundEnd(winner, reason) { this._roundBanner(winner, reason); }
 
   /* ------------------------------ combat ------------------------------ */
-  // Hitscan through the whole intersection list: penetrable cover (wood, glass) weakens the round,
-  // and high-penetration weapons carry on THROUGH bodies (sniper: two bodies at -50% each → collateral kills).
+  // Hitscan through the whole intersection list. v68m SF2's penetration (user 12-04 2A): the round carries the gun's PenetrationPower;
+  // every wall, crate or body it goes through takes off its material's ReducePower per cm crossed (04_collision PEN) and one of the
+  // gun's MaxPenetrationCount, and what is left scales the damage (remaining ÷ full power). On the triangle maps the soup is asked for
+  // the wall's far side (exitAfter) and then for what lies beyond it; a box's thickness is where the ray leaves it.
   fireBullet(shooter, origin, dir, def, opts = {}) {
     const range = def.range || 150, pellet = opts.pellet !== undefined;
     const hits = this.collision.raycastAll(origin, dir, range);
@@ -341,15 +343,41 @@ class Match {
     if (rew) this.net.restore(rew);
     hits.sort((a, b) => a.t - b.t);
     if (shooter.isPlayer && (!pellet || opts.pellet === 0)) this.stats.shots++;
-    let power = Math.max(1, def.penetration || 0), bodies = def.kind === 'sniper' ? 2 : def.kind === 'lmg' ? 1 : 0, mult = opts.dmgK || 1, endT = range, hitPlayer = false, kills = 0; let walls = 0, passed = 0;
+    const full = def.pen ? def.pen[0] : 100, k0 = opts.dmgK || 1, tris = this.collision.tris, terrain = this.collision.terrain;
+    let power = full, left = def.pen ? def.pen[1] : 1, endT = range, hitPlayer = false, kills = 0, walls = 0, passed = 0, hollow = 0;
     const cam = this.camera.position, loudShooter = shooter.isPlayer || origin.distanceTo(cam) < 45, fx = !pellet || opts.pellet < 3;
-    for (const h of hits) {
+    const next = (i, t0) => { // the triangle map beyond t0, into the sorted list after i
+      const p = TMP_V2.copy(origin).addScaledVector(dir, t0), nx = tris.raycast(p, dir, range - t0); if (!nx) return;
+      const h = this.collision._triHit(origin, dir, { t: t0 + nx.t, n: nx.n, tri: nx.tri }); h.type = 'world';
+      let j = i + 1; while (j < hits.length && hits[j].t < h.t) j++; hits.splice(j, 0, h);
+    };
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
       if (h.type === 'world') {
-        const near = loudShooter || h.point.distanceTo(cam) < 30;
-        if (near && fx) this.effects.impact(h, !pellet || opts.pellet === 0);
-        if (h.material === 'glass') { mult *= 0.92; continue; }
-        if (h.penetrable && power > 0) { power--; mult *= 0.5; walls++; continue; } // §4.2: thin walls (wood, partitions) ×0.5; concrete / rock / containers stop the round
-        endT = h.t; break;
+        const pc = PEN[h.pen || h.material] || PEN.concrete, near = loudShooter || h.point.distanceTo(cam) < 30;
+        if (near && fx && !pc.nofx) this.effects.impact(h, !pellet || opts.pellet === 0);
+        if (pc.never || h.collider === terrain || (h.tri === undefined && h.exit === undefined)) { endT = h.t; break; } // (ramps, terrain: stop)
+        let thick = 0, tOut = h.t, counts = !pc.always && !pc.free;
+        if (pc.always) { /* glass, wire, decals: straight through */ }
+        else if (h.tri !== undefined) { // a triangle map: how thick is it here?
+          const sg = tris.facing(h.tri, dir);
+          if (hollow && sg === -hollow && pc.shell) { thick = PEN_PANEL; counts = false; hollow = 0; } // the far board of the crate it went into
+          else {
+            const tx = tris.exitAfter(origin, dir, h.t, h.tri, PEN_MAX);
+            if (tx >= 0) { thick = tx - h.t; tOut = tx; } else if (pc.shell) { thick = PEN_PANEL; hollow = sg; } else { endT = h.t; break; } // (solid, more than 46 cm)
+          }
+        } else { // a box: shells (crates, desks, partitions) are two boards at most; a box flagged penetrable is cover meant to be shot through
+          const through = h.exit - h.t; thick = pc.shell ? Math.min(through, 2 * PEN_PANEL) : h.penetrable ? Math.min(through, PEN_MAX) : through; tOut = h.exit;
+          if (thick > PEN_MAX + 1e-3) { endT = h.t; break; }
+        }
+        if (counts && left <= 0) { endT = h.t; break; }
+        power -= (pc.r || 0) * thick * 100;
+        if (power <= 0) { endT = h.t; break; }
+        if (counts) left--;
+        if (!pc.always) walls++;
+        if (tOut > h.t + 0.02 && near && fx && !pc.nofx) this.effects.impact({ point: origin.clone().addScaledVector(dir, tOut), normal: dir, material: h.material }, false); // the exit hole
+        if (h.tri !== undefined) next(i, tOut + 0.003);
+        continue;
       }
       const point = origin.clone().addScaledVector(dir, h.t);
       if (h.target.spawnProtect > 0) {
@@ -358,10 +386,11 @@ class Match {
         endT = h.t; break;
       }
       const wasAlive = h.target.alive;
-      this.applyDamage(h.target, calcDamage(def, h.part, h.t, mult, this.apex), h.part, shooter, def, dir, point, { collateral: kills > 0, wall: walls > 0, pierce: passed > 0 });
+      this.applyDamage(h.target, calcDamage(def, h.part, h.t, k0 * power / full, this.apex), h.part, shooter, def, dir, point, { collateral: kills > 0, wall: walls > 0, pierce: passed > 0 });
       if (h.target.isPlayer) hitPlayer = true;
       if (wasAlive && !h.target.alive) kills++;
-      if (bodies > 0) { bodies--; mult *= 0.5; passed++; continue; } // bullet keeps going with half its damage
+      power -= PEN_BODY * (PEN_PART[h.part] || 0.25) * 100; // SF2's Body ReducePower 3.8 per cm of the part it went through (a chest: 114)
+      if (left > 0 && power > 0) { left--; passed++; continue; } // the round carries on into whoever is behind
       endT = h.t; break;
     }
     if (kills >= 2 && shooter.isPlayer) { this.app.hud.announce('COLLATERAL', '一槍雙殺'); this.app.speak('collateral'); }
@@ -373,7 +402,7 @@ class Match {
       const d2 = TMP_V3.copy(origin).addScaledVector(dir, t).distanceToSquared(cp);
       if (d2 < 1.96) c.ai.onSuppressed(origin);
     }
-    return { end: origin.clone().addScaledVector(dir, endT), dist: endT, hitPlayer };
+    return { end: origin.clone().addScaledVector(dir, endT), dist: endT, hitPlayer, walls, left: Math.max(0, power) / full }; // (walls, left: tools/_pen.mjs)
   }
 
   // v25: muzzle flash and positional gunshot for a shot fired by anyone but the local player (remote humans) (v68k no tracer)

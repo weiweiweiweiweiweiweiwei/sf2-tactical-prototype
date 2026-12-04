@@ -1,4 +1,4 @@
-import { CANNON, THREE, clamp } from './01_core.js';
+import { CANNON, THREE, clamp, gpuIntegrated } from './01_core.js';
 import { TriSoup } from './04_collision.js';
 import { MAPS } from './07_maps.js';
 import { apexGLTF, apexPack, ktx2Texture } from './07u_apex.js';
@@ -87,13 +87,17 @@ class TriGround {
 }
 
 // Prop culling past 150 m (v63m: the grenade trimesh tiles are gone, see tick).
+// v68m props are instanced per geometry / material / square of the map (was one 64 m grid; user 12-04 1A, tools/_mapperf.mjs). A discrete
+// GPU is held up by the CPU sending 800–1100 draws a frame: one 128 m grid, fewer and bigger batches (Skull Town 83 → 99 FPS). An integrated
+// one is held up by triangles: litter (draws to < 75 m) in 48 m squares so it is culled close, the rest 128 m (Intel 56 → 64 FPS, hitches −60 %)
+const APEX_CELL = 128, APEX_CELL_SMALL = 48, APEX_SMALL = 2.7; // m; APEX_SMALL: a prop's radius under which it draws to < 75 m (SkullStreaming far)
 class SkullStreaming {
   constructor(b, tris, meshes) {
     // how far a batch draws grows with its pieces' size: litter goes at 45 m, a house frame at 160 (draw calls halved)
     const M = new THREE.Matrix4();
     for (const m of meshes) {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
-      m.getMatrixAt(0, M); m.userData.far = clamp(m.geometry.boundingSphere.radius * M.getMaxScaleOnAxis() * 35, 45, 160);
+      m.getMatrixAt(0, M); m.userData.far = clamp(m.geometry.boundingSphere.radius * M.getMaxScaleOnAxis() * 28, 38, 150); // (v68m was ×35, 45–160 m)
     }
     this.b = b; this.meshes = meshes; this.cullT = 0; }
   tick() {} // v63m grenades on a triangle map bounce in Match.stepGrenades (swept rays + floor rest): cannon trimesh tiles of the map
@@ -175,7 +179,7 @@ function apexTriMap(def) {
       }
       // visuals: the two world halves with their lightmaps; props instanced per geometry / material / 64 m cell
       gltf.scene.updateMatrixWorld(true);
-      const batches = new Map(), worldMats = new Map(), scale = Math.PI * 1.0, sunLm = manifest.lightmaps.inner.max * 0.8; // sunlit ground ≈ 80 % of the bake's top
+      const batches = new Map(), igpu = gpuIntegrated(), worldMats = new Map(), scale = Math.PI * 1.0, sunLm = manifest.lightmaps.inner.max * 0.8; // sunlit ground ≈ 80 % of the bake's top
       const meshes = []; let objects = 0; const front = new Map(), zfix = this._tri.zfix || new Set(); // (v66s)
       const fronted = (m) => { if (!front.has(m.uuid)) front.set(m.uuid, apexFront(m.clone(), -4)); return front.get(m.uuid); };
       gltf.scene.traverse((o) => {
@@ -198,7 +202,9 @@ function apexTriMap(def) {
         }
         if (zfix.size && (zfix.has(o.name) || zfix.has(o.parent?.name))) o.material = Array.isArray(o.material) ? o.material.map(fronted) : fronted(o.material); // (v66s flush on a neighbour)
         const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
-        const key = o.geometry.uuid + ':' + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(',') : o.material.uuid) + ':' + Math.floor(p.x / 64) + ',' + Math.floor(p.z / 64);
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        const C = igpu && o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < APEX_SMALL ? APEX_CELL_SMALL : APEX_CELL; // (v68m integrated GPU: litter culled close)
+        const key = o.geometry.uuid + ':' + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(',') : o.material.uuid) + ':' + Math.floor(p.x / C) + ',' + Math.floor(p.z / C);
         if (!batches.has(key)) batches.set(key, { geo: o.geometry, mat: o.material, matrices: [], light: [] });
         batches.get(key).matrices.push(o.matrixWorld.clone()); batches.get(key).light.push(o.userData.lm ?? o.parent?.userData.lm ?? -1);
       });
