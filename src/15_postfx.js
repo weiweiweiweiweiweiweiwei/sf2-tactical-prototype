@@ -5,6 +5,14 @@ import { EffectComposer, FullScreenQuad, GTAOPass, OutputPass, Pass, QUALITY, Re
    UnrealBloom → cinematic grade / vignette / grain / flashbang
    after-image → OutputPass (ACES filmic tone mapping + sRGB).
    ===================================================================== */
+// v68s the low preset's ambient fill per map (user 12-05 3A): measured with tools/_lowfill.mjs so the low preset's mean brightness equals
+// the high preset's over the same views (2 spawn views per base, the map's shot and thumb). The old formula below was matched in 09-25 to
+// the high look of that time; since v65z high is brighter and low came out darker (warehouse 43 vs 89). Floor 0.35 so shadows never go
+// black (desert camp's low is brighter than high even without fill: the sun alone). Maps not listed (new ones) use the formula.
+const LOW_FILL = { warehouse: 4.98, desert: 1.02, harbor: 4.52, office: 2.35, snow: 2.76, ruins: 2.4, ridge: 2.73, satellite: 3.64, farmhouse: 2.58, dam: 1.95,
+  hangar: 1.89, temple: 0.98, canyon: 1.32, river: 2.58, polar: 3.56, ryokan: 2.89, skycity: 4.51, apex_skulltown: 1.85, apex_full: 2.06, apex_thunderdome: 1.74,
+  sf2_desertcamp: 0, sf2_tower: 1.78 };
+
 const hideForDepth = (scene, fn) => {
   const hidden = [];
   scene.traverseVisible((o) => { if (o.isSprite || o.isPoints || o.userData.noAO) hidden.push(o); });
@@ -213,7 +221,8 @@ class PostFX {
       // own IBL strength (envIntensity × HDRI mean luminance, factor measured to match the lit preset) keeps enemies visible for free
       if (!match.ambFill) { match.ambFill = new THREE.AmbientLight(0xdde2e8, 0); match.scene.add(match.ambFill); }
       const ml = (match.vmEnv && match.vmEnv.userData.meanLum) || 0.35;
-      match.ambFill.intensity = q.worldEnv === false ? clamp(5.8 * match.envK * ml, 0.35, 2.4) : 0;
+      const lf = match.def && LOW_FILL[match.def.id];
+      match.ambFill.intensity = q.worldEnv === false ? (lf != null ? Math.max(0.35, lf) : clamp(5.8 * match.envK * ml, 0.35, 2.4)) : 0;
     }
   }
 
