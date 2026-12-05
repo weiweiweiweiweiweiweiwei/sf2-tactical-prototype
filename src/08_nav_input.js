@@ -186,7 +186,8 @@ class NavGraph {
   }
 
   // seed ≠ 0 → per-bot deterministic cost noise (1.0–1.8× per node), so different bots prefer different routes.
-  findPath(from, to, seed = 0) {
+  // v68p avoid: [{ x, z, r2, k }] — a node within √r2 of a zone costs ×k (a team's recent death spots, a known camper)
+  findPath(from, to, seed = 0, avoid = null) {
     const s = this.nearest(from), g = this.nearest(to);
     const noise = seed ? (id) => { const x = Math.sin(id * 12.9898 + seed * 78.233) * 43758.5453; return 1 + 0.8 * (x - Math.floor(x)); } : null;
     if (!s || !g) return [];
@@ -205,7 +206,9 @@ class NavGraph {
       done[cur] = run;
       for (const e of this.nodes[cur].edges) {
         if (done[e.to] === run || !this.nodes[e.to].ok) continue;
-        const ng = gs[cur] + (noise ? e.cost * noise(e.to) : e.cost);
+        let ec = noise ? e.cost * noise(e.to) : e.cost;
+        if (avoid) { const q = this.nodes[e.to].p; for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) ec *= z.k; }
+        const ng = gs[cur] + ec;
         if (seen[e.to] !== run || ng < gs[e.to]) { seen[e.to] = run; gs[e.to] = ng; came[e.to] = cur; push(ng + this.nodes[e.to].p.distanceTo(g.p), e.to); }
       }
     }

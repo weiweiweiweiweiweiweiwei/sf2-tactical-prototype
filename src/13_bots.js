@@ -177,6 +177,7 @@ class BotAI {
 
   reset() {
     if (this.ride) { this.ride.done(); this.ride = null; }
+    const hq = this.game.hq && this.game.hq[this.bot.team]; if (hq) hq.release(this.bot); this.hunt = null; this.aloneT = this.game.time || 0; // (v68p SF2: a dead bot's roam claim is freed)
     this.state = 'PATROL'; this.path = []; this.pathIdx = 0; this.goal = null; this.target = null; this.goalKind = null;
     this.lastKnown = new THREE.Vector3(); this.lastSeenT = -10; this.seeTarget = false; this.alertT = 0;
     this.reactT = 0; this.engageT = 0; this.burstLeft = 0; this.burstGapT = 0; this.shotT = 0; this.settleT = 0;
@@ -191,7 +192,8 @@ class BotAI {
 
   setPath(target, noisy = true) {
     if (this.bot.motor.climbing && this.pathIdx < this.path.length) return; // never re-plan halfway up a ladder
-    this.goal = target.clone(); this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0);
+    const hq = this.game.hq && this.game.hq[this.bot.team]; // (v68p routes bend around where teammates were just shot)
+    this.goal = target.clone(); this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null);
     if (this.path.length && this.path[0].distanceTo(this.bot.motor.pos) < 1.2) this.path.shift();
     this.pathIdx = 0; this.stuckT = 0;
   }
@@ -313,6 +315,7 @@ class BotAI {
       if (dist > 9 && dist < 26 && Math.random() < this.D.nade * 0.6) { this.lastKnown.copy(found.motor.pos); this._maybeNade(true); }
     }
     this.target = found; this.lastKnown.copy(found.motor.pos); this.lastSeenT = g.time; this.nadeChecked = false; this.pendingSound = null;
+    if (g.hq) g.hq[bot.team].report(found); // (v68p SF2 ReportNewEnemy: the team knows where he was seen)
     if (bot.def.kind === 'knife') { if (this.state !== 'MELEE') { this.state = 'MELEE'; this.repathT = 0; } }
     else if (this.state !== 'ENGAGE' && this.state !== 'COVER') { this.state = 'ENGAGE'; this.path = []; }
     if (bot.team === g.player.team) found.spottedT = g.time;
@@ -395,14 +398,25 @@ class BotAI {
   // the bounds (axis +x); v57 def.aiAxis (full Apex range) gives a diagonal one between the baked spawns, and aiBounds the
   // reachable part of a map with void around it.
   _frame() {
-    const d = this.game.def, A = d.aiAxis;
+    const g = this.game, d = g.def, A = d.aiAxis;
     if (A) return A;
-    const B = d.aiBounds || d.bounds;
-    return { mx: (B.minX + B.maxX) / 2, mz: (B.minZ + B.maxZ) / 2, ax: 1, az: 0, half: (B.maxX - B.minX) / 2, laneHalf: (B.maxZ - B.minZ) / 2 };
+    return g._aiFrame || (g._aiFrame = battleFrame(g));
   }
 
-  // Carpet search: pick an unchecked area in this bot's own lane, pushing toward the enemy side, away from teammates' goals.
+  // v68p where to go next, SF2's way (SFAIController_Solider.ResetRoamTarget → SFHeadQuarters.ProposeRoamingTarget): every 10 s
+  // (AloneRoamingLimit) a bot may be sent to a teammate's fresh enemy report; otherwise the team HQ hands it a far roam point no
+  // teammate is heading for (GetRecommendNavPoint's claim list) — so the team spreads over the whole map instead of one or two lanes.
+  // Each trip gets its own route preference (a new routeSeed).
   _searchGoal() {
+    const g = this.game, hq = g.hq && g.hq[this.bot.team];
+    if (!hq || !hq.points.length) return this._laneGoal();
+    const force = g.time - this.aloneT > 10; if (force) this.aloneT = g.time;
+    const p = hq.propose(this.bot, force); if (!p) return this._laneGoal();
+    this.routeSeed = 1 + Math.floor(Math.random() * 9999);
+    return p;
+  }
+  // Carpet search: pick an unchecked area in this bot's own lane, pushing toward the enemy side, away from teammates' goals.
+  _laneGoal() {
     const g = this.game, bot = this.bot, F = this._frame(), side = bot.team === 'alpha' ? 1 : -1;
     const intel = g.intel[bot.team], mates = g.bots.filter((b) => b !== bot && b.alive && b.team === bot.team);
     const push = clamp(0.25 + this.aggro * 0.5 + g.time / 240, 0, 1), sc0 = Math.max(1, F.half / 100);
@@ -701,6 +715,107 @@ class BotAI {
   }
 }
 
+// v68p the battle frame from the two bases (Alpha's base → Bravo's), not the map's x axis: Desert Camp's bases are south / north, so
+// "forward" and the lanes were sideways and every bot pushed along the same two edges. half / laneHalf: the bounds' extent along / across.
+function battleFrame(g) {
+  const B = g.def.aiBounds || g.def.bounds, S = g.spawns, cen = (P) => { let x = 0, z = 0; for (const p of P) { x += p.x; z += p.z; } return [x / P.length, z / P.length]; };
+  if (!S || !S.alpha.pts.length || !S.bravo.pts.length) return { mx: (B.minX + B.maxX) / 2, mz: (B.minZ + B.maxZ) / 2, ax: 1, az: 0, half: (B.maxX - B.minX) / 2, laneHalf: (B.maxZ - B.minZ) / 2 };
+  const [x0, z0] = cen(S.alpha.pts), [x1, z1] = cen(S.bravo.pts), L = Math.hypot(x1 - x0, z1 - z0) || 1, ax = (x1 - x0) / L, az = (z1 - z0) / L, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+  let half = 1, laneHalf = 1;
+  for (const [x, z] of [[B.minX, B.minZ], [B.maxX, B.minZ], [B.minX, B.maxZ], [B.maxX, B.maxZ]]) { half = Math.max(half, Math.abs((x - mx) * ax + (z - mz) * az)); laneHalf = Math.max(laneHalf, Math.abs((z - mz) * ax - (x - mx) * az)); }
+  return { mx, mz, ax, az, half, laneHalf };
+}
+
+/* v68p SF2's team HQ (SFHeadQuarters, docs/research/sf2/respawn-and-roaming.md), one per team:
+   · roam points spread over the walkable map (Match.roamPts); a bot heading for one CLAIMS it (Targetting) and no teammate gets it
+     until he arrives or dies; a proposal is a point at least minD away (SF2: 1024 uu = 26 m, less on small maps), from a random start
+   · enemy reports (ReportNewEnemy: seen by a bot, or the one who just killed a teammate), kept 8 s; a forced proposal (every 10 s
+     a bot, AloneRoamingLimit) goes to one — at most 2 bots per report, the rest keep spreading out
+   · camper check (IsCampper: more than 3 kills whose places' standard deviation is under CamperMagicNumber 700 uu = 17.8 m; SF2
+     calls in an air strike) — here up to 3 bots go for him from roam points on different sides, and every route bends around
+     the spots where teammates were shot in the last 40 s (cost ×3 within 6 m; the camper's spot ×4 within 12 m) */
+class TeamHQ {
+  constructor(m, team) { this.m = m; this.team = team; this.points = m.roamPts || []; this.claims = new Map(); this.reports = []; this.kills = new Map(); this.deaths = []; this.campers = []; this._av = null; this._avT = -9; }
+  release(bot) { for (const [i, b] of this.claims) if (b === bot) this.claims.delete(i); }
+  _claim(i, bot) { this.release(bot); this.claims.set(i, bot); }
+  _taken(i, bot) { const b = this.claims.get(i); return !!b && b !== bot && b.alive; }
+  report(enemy, pos = enemy.motor.pos) {
+    if (!enemy || !enemy.alive) return; const now = this.m.time, r = this.reports.find((x) => x.c === enemy);
+    if (r) { r.pos.copy(pos); r.t = now; } else this.reports.push({ c: enemy, pos: pos.clone(), t: now });
+  }
+  // one of ours died (Match.onKill): where (route avoidance), who did it (a report; his kill places for the camper check)
+  onDeath(victim, killer) {
+    const m = this.m, now = m.time; this.release(victim);
+    this.deaths.push({ x: victim.motor.pos.x, z: victim.motor.pos.z, t: now }); if (this.deaths.length > 24) this.deaths.shift(); this._avT = -9;
+    if (!killer || killer === victim || killer.team === this.team) return;
+    if (killer.alive) this.report(killer);
+    if (killer.isBot) return; // (SF2 checks people only)
+    const rec = (this.kills.get(killer) || []).filter((k) => now - k.t < 90); rec.push({ x: killer.motor.pos.x, z: killer.motor.pos.z, t: now }); if (rec.length > 6) rec.shift(); this.kills.set(killer, rec);
+    if (rec.length <= 3) return;
+    const mx = rec.reduce((a, k) => a + k.x, 0) / rec.length, mz = rec.reduce((a, k) => a + k.z, 0) / rec.length;
+    const sd = Math.sqrt(rec.reduce((a, k) => a + (k.x - mx) ** 2 + (k.z - mz) ** 2, 0) / rec.length);
+    if (sd >= 17.8) return;
+    let c = this.campers.find((x) => x.c === killer); if (!c) this.campers.push(c = { c: killer, x: mx, z: mz, t: now, hunters: new Set() }); else Object.assign(c, { x: mx, z: mz, t: now });
+    for (const h of c.hunters) if (!h.alive || h.ai.hunt !== c) c.hunters.delete(h);
+    this._avT = -9;
+    // wake up to 3 roaming bots (not those fighting) to go for him from different sides
+    const free = m.bots.filter((b) => b.alive && b.team === this.team && !c.hunters.has(b) && ['PATROL', 'HOLD', 'SEARCH'].includes(b.ai.state) && Math.hypot(b.motor.pos.x - mx, b.motor.pos.z - mz) > 15)
+      .sort((a, b) => Math.hypot(a.motor.pos.x - mx, a.motor.pos.z - mz) - Math.hypot(b.motor.pos.x - mx, b.motor.pos.z - mz));
+    for (const b of free.slice(0, Math.max(0, 3 - c.hunters.size))) { b.ai.state = 'PATROL'; b.ai.path = []; b.ai.goal = null; b.ai.departT = 0; b.ai.huntNext = c; }
+  }
+  // path cost multipliers for this team's routes (NavGraph.findPath)
+  avoid() {
+    const now = this.m.time; if (now - this._avT < 1) return this._av; this._avT = now;
+    const z = [];
+    for (const d of this.deaths) if (now - d.t < 40) z.push({ x: d.x, z: d.z, r2: 36, k: 3 });
+    this.campers = this.campers.filter((c) => now - c.t < 60); for (const c of this.campers) z.push({ x: c.x, z: c.z, r2: 144, k: 4 });
+    return (this._av = z.length ? z : null);
+  }
+  propose(bot, force) {
+    const m = this.m, now = m.time, my = bot.motor.pos, P = this.points, ai = bot.ai, F = ai._frame();
+    this.reports = this.reports.filter((r) => now - r.t < 8 && r.c.alive);
+    if (ai.hunt) { ai.hunt.hunters.delete(bot); ai.hunt = null; } // (a finished flank frees its hunter slot)
+    // a camper to go for: a roam point 14–32 m from him, on a side no other hunter takes (≥ 70° apart)
+    for (const x of this.campers) for (const h of x.hunters) if (!h.alive || h.ai.hunt !== x) x.hunters.delete(h);
+    const c = ai.huntNext || (this.campers.length && Math.random() < 0.35 ? this.campers.find((x) => now - x.t < 60 && x.hunters.size < 3) : null); ai.huntNext = null;
+    if (c && now - c.t < 60) {
+      const used = [...c.hunters].filter((h) => h.alive && h.ai.hunt === c && h.ai.huntAng !== undefined).map((h) => h.ai.huntAng);
+      let best = -1, bs = -Infinity, ba = 0;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], d = Math.hypot(p.x - c.x, p.z - c.z); if (d < 14 || d > 32 || this._taken(i, bot)) continue;
+        const a = Math.atan2(p.x - c.x, p.z - c.z); let sep = Math.PI; for (const u of used) sep = Math.min(sep, Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))));
+        if (sep < 1.2) continue;
+        const s = sep - Math.hypot(p.x - my.x, p.z - my.z) / 60 + Math.random() * 0.5; if (s > bs) { bs = s; best = i; ba = a; }
+      }
+      if (best >= 0) { this._claim(best, bot); c.hunters.add(bot); ai.hunt = c; ai.huntAng = ba; ai.flankGoal = new THREE.Vector3(c.x, P[best].y, c.z); ai.state = 'FLANK'; ai.goalKind = 'sound'; return P[best]; }
+    }
+    // SF2: every AloneRoamingLimit a fresh enemy report (at most 2 bots on one)
+    if (force && this.reports.length) {
+      const r = this.reports[Math.floor(Math.random() * this.reports.length)], n = m.bots.filter((b) => b !== bot && b.alive && b.team === this.team && b.ai.huntRef === r.c).length;
+      if (n < 2 && r.pos.distanceTo(my) > 6) { this.release(bot); ai.huntRef = r.c; return r.pos.clone(); }
+    }
+    ai.huntRef = null;
+    if (!P.length) return null;
+    // SF2 GetRecommendNavPoint: from a random start the first points far enough and not claimed — here the best of up to 10 by a
+    // little more than chance: not searched lately (TeamIntel), not where teammates were just killed, early on a lean forward
+    const minD = Math.min(26, F.half * 0.45), intel = m.intel[this.team], side = this.team === 'alpha' ? 1 : -1, early = clamp(1 - now / 45, 0, 1), av = this.avoid();
+    let best = -1, bs = -Infinity, seen = 0;
+    for (let k = 0, s0 = Math.floor(Math.random() * P.length); k < P.length && seen < 10; k++) {
+      const i = (s0 + k) % P.length, p = P[i];
+      if (this._taken(i, bot) || Math.hypot(p.x - my.x, p.z - my.z) < minD) continue;
+      seen++;
+      let s = Math.random() + intel.stale(p, now) * 0.8;
+      const fwd = (((p.x - F.mx) * F.ax + (p.z - F.mz) * F.az) * side) / F.half; s += early * fwd * 0.6;
+      if (av) for (const z of av) if ((p.x - z.x) ** 2 + (p.z - z.z) ** 2 < z.r2 * 1.5) s -= z.k * 0.3;
+      if (s > bs) { bs = s; best = i; }
+    }
+    if (best >= 0) { this._claim(best, bot); return P[best]; }
+    // SF2 GetEnemySpawnPoint: somewhere in the enemy's base, away from the last goal
+    const E = m.spawns[this.team === 'alpha' ? 'bravo' : 'alpha'].pts, far = E.filter((p) => !ai.goal || p.distanceTo(ai.goal) > minD);
+    return (far.length ? far : E)[Math.floor(Math.random() * (far.length || E.length))] || null;
+  }
+}
+
 // Team knowledge of which parts of the map were searched recently (drives the carpet search; contains NO enemy positions).
 class TeamIntel {
   constructor(bounds) { this.cell = 12; this.B = bounds; this.seen = new Map(); }
@@ -717,4 +832,4 @@ function soldierCorpse(model, warm = false) {
   corpse.traverse((o) => { if (o.isMesh) { o.castShadow = true; if (o.material === model.mat) o.material = camoMat(model.mat.clone()); if (!warm && o.material.emissive) o.material.emissive.setRGB(0, 0, 0); } });
   return corpse;
 }
-export { BOT_NAMES, Bot, TeamIntel, animateSoldier, soldierCorpse };
+export { BOT_NAMES, Bot, TeamHQ, TeamIntel, animateSoldier, soldierCorpse };

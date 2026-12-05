@@ -1,4 +1,4 @@
-import { activeLoadouts, activeQuality, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, APEX_OPTICS, APEX_RARITY, apexKit, apexMagnif, apexOptic, AUTO_Q, calcDamage, CFG, clamp, damp, DIFFICULTY, GpuPacer, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, mapThumb, MODES, nextFrame, pick, PRIMARY_IDS, Q_LABEL, Q_ORDER, QUALITY, RGBELoader, RoomEnvironment, RULES, SECONDARY_IDS, setAutoQ, setGpuIntegrated, Settings, sleep, STAR_BADGE, THREE, TIPS, TYPE_LABEL, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, weaponStats } from './01_core.js';
+import { MODE_TABS, PLAY_MODES, modeMaps, playMode, activeLoadouts, activeQuality, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, APEX_OPTICS, APEX_RARITY, apexKit, apexMagnif, apexOptic, AUTO_Q, calcDamage, CFG, clamp, damp, DIFFICULTY, GpuPacer, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, mapThumb, MODES, nextFrame, pick, PRIMARY_IDS, Q_LABEL, Q_ORDER, QUALITY, RGBELoader, RoomEnvironment, RULES, SECONDARY_IDS, setAutoQ, setGpuIntegrated, Settings, sleep, STAR_BADGE, THREE, TIPS, TYPE_LABEL, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, weaponStats } from './01_core.js';
 import { ACOUSTICS, AudioEngine, GUN_PROFILES, HIT_SOUNDS } from './02_audio.js';
 import { CAO, MaterialLib, TextureFactory } from './03_textures.js';
 import { triBox, triHeight } from './04_collision.js';
@@ -15,7 +15,7 @@ import { LOOK_DEFAULT, PostFX, resolveLook } from './15_postfx.js';
 import { Match } from './16_match.js';
 import { LoopbackTransport, NetClient, NetCodec, NetHost } from './18_net.js';
 import { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, NET_STATE } from './18b_online.js';
-import { ROOM_ST, RoomGuest, RoomHost, RoomLink, roomCfgOut, roomCfgSafe } from './18c_room.js';
+import { ROOM_ST, RoomGuest, RoomHost, RoomLink, roomCfgOut, roomCfgSafe, validPw } from './18c_room.js';
 import { Friends, fmtFriend } from './18d_friends.js';
 /* =====================================================================
    APP — renderer, shared resources, room/lobby, loading flow, pause,
@@ -110,7 +110,8 @@ class App {
     nick.oninput = () => { S.nick = safeName(nick.value, ''); Settings.save(); };
     nick.onblur = () => { if (!S.nick) { S.nick = '玩家' + Math.floor(Math.random() * 900 + 100); Settings.save(); } nick.value = S.nick; };
     nick.onkeydown = (e) => e.stopPropagation();
-    $('hubCreate').onclick = () => this.createRoom();
+    $('hubCreate').onclick = () => this.openModeSelect();
+    this.buildModeSelect();
     $('hubJoinOpen').onclick = () => {
       this.audio.init(); this.audio.uiClick();
       const card = $('hubJoinCard'), on = !card.classList.contains('open'); card.classList.toggle('open', on);
@@ -140,10 +141,11 @@ class App {
     const el = this.$('hubRooms'); this.$('hubRoomsN').textContent = rooms.length ? `${rooms.length} 間開放中` : '';
     const list = rooms.map((r) => [parseCode(r.code), r]).filter(([c]) => c);
     if (this.dirOffline) { el.innerHTML = '<div class="empty"><b>連不上配對伺服器</b>需要網路才能和朋友連線。建立房間後仍然可以單機遊玩。</div>'; return; }
-    if (!list.length) { el.innerHTML = '<div class="empty"><b>目前沒有公開的房間</b>朋友的房間預設不公開：請他按房間裡的「＋ 邀請朋友」，把連結或 6 位數代碼傳給你。</div>'; return; }
-    el.innerHTML = '<div class="rhead"><span>房間代碼</span><span>房主</span><span>地圖 · 賽制</span><span>人數</span><span>狀態</span><span></span></div>'
-      + list.map(([code, r]) => `<div class="room"><b>${fmtCode(code)}</b><span>${esc(safeName(r.host, '房主'))} 的房間</span><span>${esc(String(r.map).slice(0, 12))} · ${esc(String(r.mode).slice(0, 8))}</span><span>${r.players | 0} / ${r.max | 0}</span><span class="ph${r.phase === 'playing' ? ' on' : ''}">${r.phase === 'playing' ? '對戰中' : '等待中'}</span><button class="btn ghost" data-code="${code}">加入</button></div>`).join('');
-    el.querySelectorAll('button[data-code]').forEach((b) => { b.onclick = () => this.joinRoom(b.dataset.code); });
+    if (!list.length) { el.innerHTML = '<div class="empty"><b>目前沒有房間</b>按「建立房間」開一間：房間會出現在這裡，大家都看得到。不想讓陌生人進來，就在房間裡設 4 位數密碼上鎖。</div>'; return; }
+    // v68p every room is listed (user 12-05); a locked one shows 🔒 and asks for its 4-digit password
+    el.innerHTML = '<div class="rhead"><span>房間代碼</span><span>房主</span><span>模式 · 地圖</span><span>人數</span><span>狀態</span><span></span></div>'
+      + list.map(([code, r]) => `<div class="room"><b>${r.lock ? '<i class="lock" title="已上鎖：需要密碼">🔒</i>' : ''}${fmtCode(code)}</b><span>${esc(safeName(r.host, '房主'))} 的房間</span><span>${esc(String(r.mode).slice(0, 8))}${r.ai ? '<i class="ai">AI</i>' : ''} · ${esc(String(r.map).slice(0, 12))}</span><span>${r.players | 0} / ${r.max | 0}</span><span class="ph${r.phase === 'playing' ? ' on' : ''}">${r.phase === 'playing' ? '對戰中' : '等待中'}</span><button class="btn ghost" data-code="${code}" data-lock="${r.lock ? 1 : ''}">加入</button></div>`).join('');
+    el.querySelectorAll('button[data-code]').forEach((b) => { b.onclick = () => { if (b.dataset.lock) this.askPassword(b.dataset.code); else this.joinRoom(b.dataset.code); }; });
   }
   showHub(msg = '') {
     const $ = this.$;
@@ -169,24 +171,82 @@ class App {
     try { navigator.clipboard.writeText(text).then(() => done(true), () => done(fallback())); } catch (e) { done(fallback()); }
   }
 
+  /* ------------------------------ v68p 選擇模式 (SF2's create-room screen) ------------------------------ */
+  // tabs 經典 / 休閒 / AI / 所有 (SF2 CustomModeListTitle), the tab's modes, the picked one's maps and an optional 4-digit password;
+  // 建立房間 (F2, or a double click on a mode) opens the room in that mode on one of its maps
+  buildModeSelect() {
+    const $ = this.$, close = () => { $('hubModeModal').classList.remove('on'); };
+    $('hmClose').onclick = () => { this.audio.uiClick(); close(); };
+    $('hubModeModal').onclick = (e) => { if (e.target === $('hubModeModal')) close(); };
+    $('hmCreate').onclick = () => this.createFromModeSelect();
+    const pw = $('hmPw'); pw.oninput = () => { pw.value = pw.value.replace(/\D/g, '').slice(0, 4); };
+    pw.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); this.createFromModeSelect(); } else if (e.key === 'Escape') close(); };
+    addEventListener('keydown', (e) => {
+      if (!$('hubModeModal').classList.contains('on')) return;
+      if (e.code === 'F2') { e.preventDefault(); this.createFromModeSelect(); } else if (e.code === 'Escape') close();
+    });
+    // the password prompt for a locked room (from the list, a code or an invite link)
+    const hp = $('hpIn'), go = () => { const v = validPw(hp.value); if (!v) { $('hpMsg').textContent = '密碼是 4 位數字'; return; } $('hubPwModal').classList.remove('on'); this.joinRoom(this.pwCode, v); };
+    hp.oninput = () => { hp.value = hp.value.replace(/\D/g, '').slice(0, 4); $('hpMsg').textContent = ''; };
+    hp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); else if (e.key === 'Escape') $('hubPwModal').classList.remove('on'); };
+    $('hpGo').onclick = go; $('hpClose').onclick = () => $('hubPwModal').classList.remove('on');
+    $('hubPwModal').onclick = (e) => { if (e.target === $('hubPwModal')) $('hubPwModal').classList.remove('on'); };
+  }
+  openModeSelect() {
+    if (this.state !== 'hub') return;
+    this.audio.init(); this.audio.uiClick();
+    const L = Settings.data.lobby; this.hmPick = PLAY_MODES[L.pm] ? L.pm : 'ai_tdm'; this.hmTab = this.hmTab || PLAY_MODES[this.hmPick].tab;
+    this.$('hmPw').value = ''; this.renderModeSelect(); this.$('hubModeModal').classList.add('on');
+  }
+  renderModeSelect() {
+    const $ = this.$, tab = this.hmTab, list = Object.entries(PLAY_MODES).filter(([, m]) => tab === 'all' || m.tab === tab);
+    if (!list.some(([k]) => k === this.hmPick) && list.length) this.hmPick = list[0][0];
+    $('hmTabs').innerHTML = MODE_TABS.map((t) => `<button data-t="${t.id}" class="${t.id === tab ? 'on' : ''}">${t.name}<small>${t.en}</small></button>`).join('');
+    $('hmTabs').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.audio.uiClick(); this.hmTab = b.dataset.t; this.renderModeSelect(); }; });
+    $('hmList').innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? 'on' : ''}"><b>${m.name}</b><small>${m.en}</small><em class="${m.bots ? 'ai' : ''}">${m.bots ? 'AI 機器人' : '真人對戰'}</em></button>`).join('');
+    $('hmList').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.audio.uiClick(); this.hmPick = b.dataset.k; this.renderModeSelect(); }; b.ondblclick = () => { this.hmPick = b.dataset.k; this.createFromModeSelect(); }; });
+    const M = PLAY_MODES[this.hmPick], maps = modeMaps(this.hmPick, MAPS);
+    $('hmName').textContent = M.name; $('hmEn').textContent = M.en + (M.sf2 ? ' · SF2 ' + M.sf2 : '');
+    $('hmDesc').textContent = M.desc + (M.bots ? '' : '。這個模式沒有 AI：需要朋友（或房間列表上的玩家）加入對面的隊伍。');
+    $('hmMaps').innerHTML = `<b>可玩地圖 ${maps.length} 張</b>${maps.map((i) => esc(MAPS[i].name)).join('、')}`;
+  }
+  createFromModeSelect() {
+    const $ = this.$; if (!$('hubModeModal').classList.contains('on')) return;
+    const pw = $('hmPw').value; if (pw && !validPw(pw)) { $('hmPw').focus(); this.roomToast('房間密碼要剛好 4 位數字（或留空不上鎖）'); return; }
+    $('hubModeModal').classList.remove('on');
+    this.setPlayMode(this.hmPick); this.createRoom(validPw(pw));
+  }
+  // the room's mode: its rule, and a map it plays on (the current one if it can)
+  setPlayMode(pm) {
+    const L = Settings.data.lobby, M = PLAY_MODES[pm]; if (!M) return;
+    L.pm = pm; L.rule = M.rule; if (!L.ruleCfg[L.rule]) L.ruleCfg[L.rule] = Object.assign({}, RULES[L.rule].def);
+    const ok = modeMaps(pm, MAPS); if (!ok.includes(L.map)) L.map = ok[0] ?? 0;
+    Settings.save();
+  }
+  askPassword(code, msg = '') {
+    const $ = this.$; code = parseCode(code); if (!code) return;
+    this.pwCode = code; $('hpTxt').textContent = `房間 ${fmtCode(code)} 已上鎖，請輸入房主設定的 4 位數密碼。`; $('hpMsg').textContent = msg; $('hpIn').value = '';
+    $('hubPwModal').classList.add('on'); setTimeout(() => $('hpIn').focus(), 60);
+  }
+
   /* ------------------------------ v27 rooms ------------------------------ */
-  createRoom() {
+  createRoom(pw = '') {
     if (this.state !== 'hub') return;
     this.audio.init(); this.audio.uiClick();
     this.closeRoom();
-    const r = this.room = new RoomHost(this);
+    const r = this.room = new RoomHost(this, { pw });
     r.ready.then(() => { if (this.room === r) { this.onRoomChange(r); this.attachHost(); } })
       .catch(() => { if (this.room === r) { r.failed = true; this.onRoomChange(r); } });
     this.bgTick.set(true);
     this.enterRoomScreen();
   }
-  joinRoom(raw) {
+  joinRoom(raw, pw = '') {
     const $ = this.$, code = parseCode(raw);
     if (!code) { $('hubMsg').textContent = '房間代碼是 6 位數字'; return; }
     if (this.state !== 'hub' && this.state !== 'lobby') return;
     this.audio.init(); this.audio.uiClick();
     this.closeRoom();
-    const r = this.room = new RoomGuest(this, code);
+    const r = this.room = new RoomGuest(this, code, { pw, fid: this.friends && this.friends.me ? this.friends.me.id : null });
     for (const id of ['hub', 'lobby', 'warehouse']) $(id).classList.remove('on');
     const ld = $('loader'); ld.classList.add('on'); ld.classList.remove('shot');
     $('ldTitle').firstChild.textContent = 'JOINING'; $('ldSub').textContent = `加入房間 ${fmtCode(code)}`; $('ldSlogan').textContent = 'ROOM ' + fmtCode(code);
@@ -217,9 +277,10 @@ class App {
     if (r && this.room !== r) return;
     if (this.state === 'lobby' || this.state === 'countdown') this.refreshLobby();
   }
-  onRoomFail(r, why) {
+  onRoomFail(r, why, pw = 0) {
     if (this.room !== r) return;
     this.room = null; this.bgTick.set(false);
+    if (pw && ['joining', 'lobby', 'countdown', 'hub'].includes(this.state)) { this.showHub(); this.askPassword(r.code, pw === 2 ? why : ''); return; } // v68p a locked room: ask for its password
     if (['joining', 'lobby', 'countdown', 'hub'].includes(this.state)) { this.showHub(why); this.$('hubCode').value = fmtCode(r.code); this.$('hubJoinGo').disabled = false; }
     else this.pendingMsg = why; // in a match: shown when it ends
   }
@@ -229,8 +290,8 @@ class App {
     const next = old.successor();
     if (next && next.id === old.myId) {
       const c = old.cfg, L = Settings.data.lobby;
-      if (c) { Object.assign(L, { map: c.map, mode: c.mode, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies }); L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]); Settings.save(); }
-      const r = this.room = new RoomHost(this, { code: old.code, migrate: true, pub: old.pub }); r.chat = old.chat;
+      if (c) { Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies }); L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]); Settings.save(); }
+      const r = this.room = new RoomHost(this, { code: old.code, migrate: true, pw: old.pw }); r.chat = old.chat;
       this.roomToast('房主離開了 · 你成為新的房主');
       r.ready.then(() => { if (this.room === r) this.onRoomChange(r); })
         .catch((e) => { if (this.room !== r) return; if (e.message === 'TAKEN') this._rejoinRoom(old, '連線中斷 · 正在重新連回房間…'); else { r.failed = true; this.onRoomChange(r); } });
@@ -238,7 +299,7 @@ class App {
     this.onRoomChange(this.room);
   }
   _rejoinRoom(old, msg) {
-    const r = this.room = new RoomGuest(this, old.code, { team: old.team, rejoin: true });
+    const r = this.room = new RoomGuest(this, old.code, { team: old.team, rejoin: true, pw: old.pw, fid: old.fid });
     r.members = old.members.filter((m) => !m.host); r.myId = old.myId; r.cfg = old.cfg; r.chat = old.chat; // shown while reconnecting
     this.roomToast(msg); r.start();
   }
@@ -256,7 +317,7 @@ class App {
       if (this.state !== 'lobby') return;
       $('warehouse').classList.remove('on'); $('settings').classList.remove('on'); $('lobby').classList.add('on'); this.invite(false);
       const L = this.roomCfg(); this.state = 'countdown'; this.countGuest = true; this.countT = 3;
-      $('lbCountMap').textContent = `${(MAPS[L.map] || MAPS[0]).name} · ${MODES[L.mode].name} · ${RULES[L.rule].name}`; $('lbCount').classList.add('on'); this._showCount(3); this.renderRoomBar();
+      $('lbCountMap').textContent = `${(MAPS[L.map] || MAPS[0]).name} · ${playMode(L).name} · ${MODES[L.mode].name}`; $('lbCount').classList.add('on'); this._showCount(3); this.renderRoomBar();
     } else if (this.state === 'countdown' && this.countGuest) { this.state = 'lobby'; this.countGuest = false; $('lbCount').classList.remove('on'); this.refreshLobby(); }
   }
   // a guest goes into the room's match: builds the map while the host does, then the host's match takes him in
@@ -388,7 +449,8 @@ class App {
       if (act === 'join') { this.goJoin(room); return; }
       if (act === 'inv') {
         if (!r || !r.online || !f) return;
-        btn.disabled = true; const res = await F.invite(id, r.code);
+        btn.disabled = true; if (r.role === 'host' && r.invited) r.invited.add(String(id)); // (v68p an invited friend gets into a locked room without its password)
+        const res = await F.invite(id, r.code);
         if (res.ok) { this.frInvited.set(id, performance.now()); this.roomToast(`已邀請 ${f.name} · 對方畫面會跳出邀請`); } else this.roomToast(res.why || '邀請失敗');
         this.renderFriends(); return;
       }
@@ -505,7 +567,16 @@ class App {
     $('lbInvLink').onclick = () => { if (this.room) this.copyText(inviteLink(this.room.code), (ok) => msg(ok ? '✓ 邀請連結已複製，貼給朋友，對方點開就會進到這個房間' : '無法自動複製：請手動選取上面的連結')); };
     $('lbInvCopy').onclick = () => { if (this.room) this.copyText(this.room.code, (ok) => msg(ok ? '✓ 房間代碼已複製：朋友在大廳按「加入房間」輸入這 6 個數字' : '無法自動複製：請直接把這 6 個數字告訴朋友')); };
     $('lbInvLinkTxt').onfocus = () => $('lbInvLinkTxt').select();
-    $('lbPub').onchange = () => { if (this.room && this.room.role === 'host') this.room.setPublic($('lbPub').checked); };
+    // v68p 🔓 / 🔒 room password (host): rooms are always listed; a 4-digit password keeps strangers out
+    const lk = (on) => { const p = $('lbLockPop'); p.classList.toggle('on', on ?? !p.classList.contains('on')); $('lbPwMsg').textContent = ''; if (p.classList.contains('on')) { $('lbPwIn').value = (this.room && this.room.pw) || ''; setTimeout(() => $('lbPwIn').focus(), 60); } };
+    this.lockPop = lk;
+    $('lbLock').onclick = (e) => { e.stopPropagation(); if (!this.room || this.room.role !== 'host') return; this.audio.init(); this.audio.uiClick(); this.invite(false); lk(); };
+    $('lbLockPop').onclick = (e) => e.stopPropagation();
+    document.addEventListener('click', () => { if ($('lbLockPop').classList.contains('on')) lk(false); });
+    const pwIn = $('lbPwIn'); pwIn.oninput = () => { pwIn.value = pwIn.value.replace(/\D/g, '').slice(0, 4); $('lbPwMsg').textContent = ''; };
+    const setPw = (v) => { const r = this.room; if (!r || r.role !== 'host') return; if (v && !validPw(v)) { $('lbPwMsg').textContent = '密碼要剛好 4 位數字'; return; } r.setLock(v); this.audio.uiClick(); lk(false); this.roomToast(v ? `房間已上鎖 · 密碼 ${v}` : '房間已解除上鎖：任何人都能從大廳加入'); this.renderRoomBar(); };
+    pwIn.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') setPw(pwIn.value); else if (e.key === 'Escape') lk(false); };
+    $('lbPwSet').onclick = () => setPw(pwIn.value); $('lbPwOff').onclick = () => setPw('');
     $('lbLeave').onclick = () => this.leaveRoom();
     $('lbJoinA').onclick = () => { if (this.isGuest()) { this.audio.uiClick(); this.room.setTeam('alpha'); } };
     $('lbJoinB').onclick = () => { if (this.isGuest()) { this.audio.uiClick(); this.room.setTeam('bravo'); } };
@@ -537,13 +608,15 @@ class App {
     if (big.classList.contains('miss')) drawMapPreview($('lbMapBig'), def, this.dry[L.map]);
     if (guest && this.warmMap !== L.map) { this.warmMap = L.map; this.warm(L.map); } // the host picked another map: prefetch it
     $('lbMapName').textContent = `${def.name} · ${def.en}`;
-    [...$('lbMaps').children].forEach((b, i) => b.classList.toggle('on', i === L.map));
+    const PM = playMode(L), okMaps = modeMaps(L.pm, MAPS); // v68p the room's mode decides its maps (SF2 SupportMaps) and whether bots play
+    [...$('lbMaps').children].forEach((b, i) => { b.classList.toggle('on', i === L.map); b.style.display = okMaps.includes(i) ? '' : 'none'; });
+    $('lobby').classList.toggle('pvp', !PM.bots);
     const mark = (id, val) => [...$(id).children].forEach((b) => b.classList.toggle('on', String(b.dataset.v) === String(val)));
     mark('lbLoadout', L.loadout);
     const rc = L.ruleCfg[L.rule] || (L.ruleCfg[L.rule] = Object.assign({}, R.def)), roundsLike = R.timeUnit === 'sec';
     if (!R.targets.includes(rc.target)) rc.target = R.def.target;
     rc.time = R.def.time; // v45: no time option — score modes are untimed (v68m but TDM: SF2's 10 minutes), round modes cap each round at 10 minutes
-    $('lbTitle').textContent = `${R.name} - ${def.name}`;
+    $('lbTitle').textContent = `${PM.name} - ${def.name}`;
     const opts = L.opts || (L.opts = { pickup: true, killcam: true, ff: false });
     $('optPickup').checked = opts.pickup !== false; $('optKillcam').checked = opts.killcam !== false; $('optFF').checked = !!opts.ff;
     const dmg = opts.dmg === 'apex' ? 'apex' : 'sf2';
@@ -559,10 +632,11 @@ class App {
     this._dd('ddTarget', R.targetText ? '勝利條件' : roundsLike ? '勝負局數' : '勝利分數', tl(rc.target),
       R.targets.map((v) => [v, tl(v)]), (v) => { if (host()) { rc.target = +v; this.refreshLobby(); } }, rc.target);
     this._dd('ddMode', '武器限制', MODES[L.mode].name, Object.entries(MODES).map(([k, m]) => [k, m.name]), (v) => { if (host()) { L.mode = v; this.refreshLobby(); } }, L.mode);
-    this._dd('ddRule', '模式', R.name, Object.entries(RULES).map(([k, r]) => [k, r.name]), (v) => {
-      if (!host()) return; L.rule = v; if (!L.ruleCfg[v]) L.ruleCfg[v] = Object.assign({}, RULES[v].def); this.refreshLobby();
-    }, L.rule);
-    this._dd('ddDiff', '難易度', DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => { if (host()) { L.difficulty = +v; this.refreshLobby(); } }, L.difficulty);
+    this._dd('ddRule', '模式', PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, `${m.name}${m.bots ? ' · AI' : ''}`]), (v) => {
+      if (!host()) return; this.setPlayMode(v); this.refreshLobby(); this.warm(Settings.data.lobby.map);
+    }, L.pm);
+    if (PM.bots) this._dd('ddDiff', 'AI 難易度', DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => { if (host()) { L.difficulty = +v; this.refreshLobby(); } }, L.difficulty);
+    else this._dd('ddDiff', 'AI', '無 AI（真人對戰）', null, () => this.roomToast('這個模式沒有 AI 機器人：要和 AI 打，建立房間時選「AI 模式 → 虛擬對戰」'));
     $('lbAllies').textContent = L.allies; $('lbEnemies').textContent = L.enemies;
     this._dd('ddOpts', '進階', '設置', null, () => { if (host()) { $('lbOptModal').classList.add('on'); this.audio.uiClick(); } });
     const lo = activeLoadouts(this._gs())[L.loadout];
@@ -619,7 +693,7 @@ class App {
   renderTeams(L) {
     const $ = this.$, r = this.room, myId = r ? r.myId : 'me';
     const members = r ? r.members : [{ id: 'me', name: Settings.data.nick || 'YOU', team: 'alpha', host: true, st: 'room', order: 0 }];
-    const canSwitch = !!r && r.role === 'guest' && r.entered && r.phase === 'room';
+    const canSwitch = !!r && r.role === 'guest' && r.entered && r.phase === 'room', pvp = !playMode(L).bots;
     for (const [team, list, size, lbl, sw] of [['alpha', 'lbListA', L.allies, 'lbAllyLbl', 'lbJoinA'], ['bravo', 'lbListB', L.enemies, 'lbEnemyLbl', 'lbJoinB']]) {
       const hs = members.filter((m) => m.team === team).sort((a, b) => a.order - b.order), n = Math.max(size, hs.length), ol = $(list), names = BOT_NAMES[team];
       ol.innerHTML = '';
@@ -628,11 +702,12 @@ class App {
         if (h) {
           const me = h.id === myId; li.className = 'human' + (me ? ' you' : '');
           li.innerHTML = `<span class="n">${i + 1}</span><span class="rank">${h.host ? STAR_BADGE : 'P'}</span><span class="nm">${esc(h.name)}</span>${h.host || !ROOM_ST[h.st] ? '' : `<span class="st ${h.st}">${ROOM_ST[h.st]}</span>`}`;
-        } else if (i < n) { li.className = 'bot'; li.innerHTML = `<span class="n">${i + 1}</span><span class="rank">AI</span><span class="nm">${names[(i - hs.length) % names.length]}</span>`; }
+        } else if (i < n && !pvp) { li.className = 'bot'; li.innerHTML = `<span class="n">${i + 1}</span><span class="rank">AI</span><span class="nm">${names[(i - hs.length) % names.length]}</span>`; }
+        else if (i < n) { li.className = 'empty open'; li.innerHTML = `<span class="n">${i + 1}</span><span class="nm">空位</span>`; } // v68p people-only modes: no bots, the free slots wait for players
         else { li.className = 'empty'; li.innerHTML = `<span class="n">${i + 1}</span>`; }
         ol.appendChild(li);
       }
-      void lbl;
+      $(lbl).textContent = pvp ? `${hs.length} / ${size} 人` : '';
       $(sw).style.display = canSwitch && r.team !== team ? '' : 'none';
     }
   }
@@ -650,7 +725,8 @@ class App {
     $('lbCodeTxt').textContent = code || '——— ———'; void name; void st;
     $('lbInvite').disabled = !(r && r.online && code);
     $('lbInvCode').textContent = code; $('lbInvLinkTxt').value = r ? inviteLink(r.code) : '';
-    $('lbPub').checked = !!(r && r.pub); $('lbPubRow').style.display = r && r.role === 'host' ? '' : 'none';
+    const locked = !!(r && r.pw) || !!(r && r.lock), lb = $('lbLock'); lb.textContent = locked ? '🔒 已上鎖' : '🔓 公開'; lb.classList.toggle('on', locked); lb.style.display = r && (r.role === 'host' || locked) ? '' : 'none';
+    lb.title = r && r.role === 'host' ? (locked ? `密碼 ${r.pw} · 點這裡更改或解除` : '房間顯示在大廳的房間列表 · 點這裡設定 4 位數密碼上鎖') : '這個房間已上鎖';
     const sb = $('lbStart'); let txt = '開始 (F5)', off = false, msg = '';
     if (guest) { // v64c SF2: 準備 (F5) toggles ready; the host's start takes only ready players
       if (r.phase === 'playing' && r.mcfg) txt = '加入對戰 (F5)';
@@ -674,7 +750,7 @@ class App {
     if (r && r.role === 'host') r.countdown(); // everyone in the room sees the same 3-2-1
     this.state = 'countdown'; this.countT = 3;
     const def = MAPS[Settings.data.lobby.map];
-    this.$('lbCountMap').textContent = `${def.name} · ${MODES[Settings.data.lobby.mode].name} · ${RULES[Settings.data.lobby.rule].name}`;
+    this.$('lbCountMap').textContent = `${def.name} · ${playMode(Settings.data.lobby).name} · ${MODES[Settings.data.lobby.mode].name}`;
     this.$('lbCount').classList.add('on');
     this._showCount(3);
   }
@@ -695,7 +771,7 @@ class App {
     this.cmds.reset();
     $('lbCount').classList.remove('on'); $('lobby').classList.remove('on'); $('hub').classList.remove('on'); $('warehouse').classList.remove('on'); $('settings').classList.remove('on');
     const ld = $('loader'); ld.classList.add('on'); ld.classList.remove('shot');
-    $('ldTitle').firstChild.textContent = def.en; $('ldSub').textContent = `${def.name} · ${MODES[L.mode].name} · ${RULES[L.rule].name} · ${L.allies} vs ${L.enemies}${L.rule === 'relic' ? ' · 藍隊進攻 / 紅隊防守' : ''}`;
+    $('ldTitle').firstChild.textContent = def.en; $('ldSub').textContent = `${def.name} · ${playMode(L).name} · ${MODES[L.mode].name} · ${L.allies} vs ${L.enemies}${L.rule === 'relic' ? ' · 藍隊進攻 / 紅隊防守' : ''}`;
     $('ldTip').textContent = '提示：' + pick(TIPS); $('ldSlogan').textContent = def.slogan;
     drawMapPreview($('ldMap'), def, this.dry[L.map]);
     // v61 the map's picture right away (user 10-27: Skull Town had none, the range's appeared only once its pack was in); the
@@ -839,6 +915,8 @@ class App {
         if (this.$('apexWs').classList.contains('on')) { this.closeApexWs(); return; } // (v67i)
         if (this.$('warehouse').classList.contains('on')) { this.closeWarehouse(); return; }
         if (this.$('lbInvPop').classList.contains('on')) { this.invite(false); return; }
+        if (this.$('lbLockPop').classList.contains('on')) { this.lockPop(false); return; }
+        if (this.$('hubPwModal').classList.contains('on')) { this.$('hubPwModal').classList.remove('on'); return; }
         if (this.$('friends').classList.contains('on')) { this.friendsPanel(false); return; }
       }
       const fk = /^F([1-3])$/.exec(code);

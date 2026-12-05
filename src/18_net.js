@@ -11,7 +11,7 @@ import { Ghost, NetPlayer } from './13b_netplayers.js';
      testing; WebRTC + a signalling service take its place in v26 with the same send / onMessage interface; from v27 a
      match talks through its room's RoomLink (18c_room.js), so the connection outlives the match.
    ===================================================================== */
-const NET_VERSION = 33; // v67t the 17 code-drawn guns removed (the weapon table shifted) · // v67l a snapshot's shots carry their time and a number (SHOT_SIZE 29) · (31: v64c room ready check)
+const NET_VERSION = 34; // v68p room modes (pm), locked rooms (password in rhello) · // v67t the 17 code-drawn guns removed (the weapon table shifted) · // v67l a snapshot's shots carry their time and a number (SHOT_SIZE 29) · (31: v64c room ready check)
 const NET_PHASES = ['loading', 'freeze', 'live', 'roundEnd', 'over'];
 const NET_SNAP_HZ = 30, NET_CMD_EVERY = 1, NET_INTERP = 0.1; // snapshots / s · send a cmd packet every tick (60 Hz, v63g) · ghosts drawn 100 ms behind (the start; then NetClient.interp)
 // v67l the delay follows the link: one snapshot interval + how unevenly they arrive, 60–150 ms (was 100 ms for everyone — on a
@@ -143,7 +143,7 @@ class NetHost {
       const bot = m.bots.filter((b) => b.team === team).pop(); if (bot) this._removeBot(bot); // a friend takes a bot's place
       const np = new NetPlayer(m, team, safeName(d.name, 'Friend'), from, d);
       np.netId = ++m.netSeq; np.heardT = m.time; m.humans.push(np); m.combatants.push(np); this.peers.set(from, np);
-      const sp = m.pickSpawn(team); np.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw);
+      const sp = m.pickSpawn(team, [], false); np.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw); // (v68p a first spawn is at the base, like SF2's)
       m.applyEnvIntensity();
       for (const [peer] of this.peers) if (peer !== from) this.t.send(peer, { k: 'roster', add: this._info(np) });
       this.app.hud.toast(`${np.name} 加入了對戰（${team === 'alpha' ? '藍隊' : '紅隊'}）`);
@@ -151,7 +151,7 @@ class NetHost {
     }
     const np = this.peers.get(from), c = m.config;
     this.t.send(from, { k: 'welcome', v: NET_VERSION, you: np.netId, team: np.team, name: np.name, life: np.life, pos: v3arr(np.motor.pos), yaw: np.yaw,
-      cfg: { map: c.map, mode: c.mode, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts }, // v58: room options too (damage model, ff, pickup)
+      cfg: { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts }, // v58: room options too (damage model, ff, pickup)
       roster: m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x)), phase: m.phase, time: m.time });
   }
   _info(c) { const def = c.isPlayer ? this.m.weapons.current.def : c.def; return { id: c.netId, team: c.team, name: c.name, kind: c.isBot ? 'bot' : 'human', w: NET_WI[def.id] ?? 0 }; }

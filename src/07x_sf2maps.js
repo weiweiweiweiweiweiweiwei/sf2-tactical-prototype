@@ -511,6 +511,21 @@ function sf2TriMap(def) {
       }
       return { pts: pts.length ? pts : [new THREE.Vector3(...S[0].pos)], yaw: S[0].yaw };
     },
+    // v68p SF2's respawn-only starts (respawnKinds: one digit per meta.starts entry, tools/sf2_respawn.py — 0 base, 1 respawn point with
+    // SF2's default EnemyRadiusForRespawn 600 uu, 2 with its own 1000 uu); a map whose starts are all bases respawns at them (SF2's Cannon)
+    respawnPoints(game) {
+      const K = this.respawnKinds, all = this._s2 && this._s2.meta.starts;
+      if (!K || !all) return undefined; // (no SF2 data: Match spreads its own points)
+      if (K.length !== all.length) { console.warn('respawnKinds: ' + K.length + ' digits, ' + all.length + ' starts'); return undefined; }
+      const out = [], col = game.collision;
+      all.forEach((s, i) => {
+        if (K[i] === '0') return;
+        const g = col.groundBelow(s.pos[0], s.pos[1] + 1.2, s.pos[2], 0.3, 3, 0);
+        if (!g || !col.fits(s.pos[0], g.y + 0.05, s.pos[2], 0.3, 1.8)) return;
+        const p = new THREE.Vector3(s.pos[0], g.y, s.pos[2]); p.spawnYaw = s.yaw; out.push({ p, er: K[i] === '2' ? 25.4 : 15.24, t: -9 });
+      });
+      return out.length ? out : null;
+    },
     build(b) {
       b.navKeyBase = this._navKeyBase; const N = window.SF2_NAV && window.SF2_NAV[this.id]; if (N) b.navCache = sf2NavDecode(N); // (v68c)
       const S = this._s2 && this._s2.meta.starts;
@@ -626,6 +641,7 @@ MAPS.push(sf2TriMap({
   background: 0xcdbb9c, envIntensity: 0, exposure: 0.8, hemi: [0xe6d6bc, 0x6a5440, 0.35], // (v65z a little sky for what the bake does not light: soldiers, dropped guns)
   sun: { pos: [-32, 57, 25], color: 0xfbdbc7, intensity: 2.5, auto: false }, fog: { color: 0xcdbb9c, near: 90, far: 420 },
   lmEnv: 0, lmK: 3.14, stairMat: 'dc_stair_002_INST', stairKeep: ['dcnew_stair_001_INST'], stairSides: /^dc_stair_003/i,
+  respawnKinds: '000202020000000000022220222122222202222222222022222022110222111000', // v68p 42 respawn points (tools/sf2_respawn.py Desertcamp)
 }));
 
 // v65z 邊境要塞 (user 10-30: S.K.I.L.L. Special Force 2's Cannon — its install name `tower`, the anti-satellite base of SF2's
@@ -640,5 +656,6 @@ MAPS.push(sf2TriMap({
   sun: { pos: [-40, 43, -38], color: 0xfff0d8, intensity: 1.75, auto: false }, fog: { color: 0xc9c2b4, near: 90, far: 420 },
   lmEnv: 0, lmK: 3.14, rampStairs: /^ms_stair/i, lmCap: 4, // (v66e user 10-31: the capture room's bake, scale 7–10 against 3.4 below, burnt white through the map's steep LUT — rolled off)
   ladderNav: false, // (its tower ladders: bots stuck at their heads)
-  riser: { mesh: /^TW_Satellite_Trigger_001/, at: 119, dur: 1.994, dy: 1, tan: 1.07 }, // v67r the console under the point (SF2's InterpActor_3, docs/research/sf2/cannon-capture-rise.md)
+  riser: { mesh: /^TW_Satellite_Trigger_001/, at: 119, dur: 1.994, dy: 1, tan: 1.07 },
+  respawnKinds: '000000000000000000000000', // v68p SF2's Cannon: no respawn-only starts — it respawns at the bases // v67r the console under the point (SF2's InterpActor_3, docs/research/sf2/cannon-capture-rise.md)
 }));

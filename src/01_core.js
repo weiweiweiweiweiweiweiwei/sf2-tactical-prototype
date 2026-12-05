@@ -1066,6 +1066,28 @@ const RULES = {
   tower: { name: '佔領模式', desc: 'SF2 原版 · 單一據點，開局 2 分鐘後開放 · 站上據點即佔領，佔領方 60 秒倒數，易手重新計時 · 倒數結束時佔領的一方獲勝 · 10 分鐘時限到看誰佔領', unit: '分', targets: [0], targetText: '倒數結束時佔領', times: [600], timeUnit: 'sec', def: { target: 0, time: 600 } }, // v65z SFCaptureGame
   dom: { name: '佔領戰', desc: '按住 E 6 秒佔領 A/B/C · 佔點隨時間得分 · 全佔封鎖對手得分', unit: '分', targets: [150, 250, 400], times: [0], timeUnit: 'min', def: { target: 250, time: 0 } },
 };
+// v68p SF2's room modes (user 12-05): creating a room first picks a MODE, the mode decides the maps and whether there are bots.
+// SF2's own create-room screen (SFGFxLobby_CreateRoom; SFUIDataStore_RoomSetting.GameModeByCreateRoomArray / CustomModeListTitle):
+// four tabs 經典模式 / 休閒模式 / AI模式 / 所有模式, each a list of game modes; a mode's maps are its SupportMaps. Only the AI tab's modes
+// (SFAITeamDeathGame & co., bUseAI) bring bots — the others are people against people. Weapon limits stay a room option (SF2's
+// custom-mode drop box: 一般戰 / 狙擊戰). docs/research/sf2/room-modes.md
+const MODE_TABS = [
+  { id: 'classic', name: '經典模式', en: 'CLASSIC' },
+  { id: 'casual', name: '休閒模式', en: 'CASUAL' },
+  { id: 'ai', name: 'AI 模式', en: 'AI' },
+  { id: 'all', name: '所有模式', en: 'ALL' },
+];
+// rule: the match rule (RULES) · bots: AI soldiers fill the teams · maps(def): the maps it plays on (none = every map) · sf2: SF2's class
+const PLAY_MODES = {
+  tdm: { name: '團隊死鬥', en: 'TEAM DEATHMATCH', tab: 'classic', rule: 'tdm', bots: false, sf2: 'TeamDeathGame', desc: '真人對戰 · 陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝' },
+  rounds: { name: '回合殲滅', en: 'ELIMINATION', tab: 'classic', rule: 'rounds', bots: false, sf2: 'RoundTDMGame', desc: '真人對戰 · 陣亡本回合不復活 · 先贏得指定回合數' },
+  relic: { name: '奪取戰', en: 'SEIZURE', tab: 'classic', rule: 'relic', bots: false, sf2: 'SeizureGame', desc: '真人對戰 · 藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制' },
+  tower: { name: '佔領模式', en: 'CAPTURE', tab: 'casual', rule: 'tower', bots: false, sf2: 'CaptureMode', desc: '真人對戰 · SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖', maps: (d) => !!(d.objectives && d.objectives.cap) },
+  dom: { name: '佔領戰', en: 'DOMINATION', tab: 'casual', rule: 'dom', bots: false, sf2: null, desc: '真人對戰 · 按住 E 佔領 A/B/C 三個據點，佔點隨時間得分' },
+  ai_tdm: { name: '虛擬對戰', en: 'AI TEAM DEATHMATCH', tab: 'ai', rule: 'tdm', bots: true, sf2: 'AITeamDeathGame', desc: '真人 + AI 機器人的團隊死鬥 · 空位由 AI 補滿 · 可調 AI 難易度' },
+};
+const playMode = (L) => PLAY_MODES[L && L.pm] || PLAY_MODES.ai_tdm;
+const modeMaps = (pm, maps) => { const f = (PLAY_MODES[pm] || PLAY_MODES.ai_tdm).maps; return maps.map((d, i) => i).filter((i) => !f || f(maps[i])); };
 const FREEZE_TIME = 5;
 
 // v67v SF2's own four AI levels (docs/research/sf2/bot-ai.md, user 11-24 1A): BattleLevel 0–3 indexes its tables —
@@ -1171,7 +1193,7 @@ const Settings = {
     tdm5k: true, // v68l (Settings.load: an old TDM target of 1000 moves to 5000 once)
     hudStyle: 'minimal', // v19: 'minimal' (SF2) | 'panel' (v5)
     loadouts: DEFAULT_LOADOUTS.map((l) => Object.assign({}, l)), loadoutsApex: DEFAULT_LOADOUTS_APEX.map((l) => Object.assign({}, l)),
-    lobby: { map: 5, mode: 'general', rule: 'dom', difficulty: 1, allies: 6, enemies: 6, loadout: 0, opts: { pickup: true, killcam: true, ff: false },
+    lobby: { map: 5, mode: 'general', pm: 'ai_tdm', rule: 'tdm', difficulty: 1, allies: 6, enemies: 6, loadout: 0, opts: { pickup: true, killcam: true, ff: false },
       ruleCfg: Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, Object.assign({}, r.def)])) },
   },
   load() {
@@ -1182,6 +1204,8 @@ const Settings = {
         lobby.ruleCfg = Object.assign({}, this.data.lobby.ruleCfg, (s.lobby && s.lobby.ruleCfg) || {});
         lobby.opts = Object.assign({ pickup: true, killcam: true, ff: false }, lobby.opts); if (lobby.loadout > 2) lobby.loadout = 0; lobby.enemies = lobby.allies = Math.max(lobby.allies | 0, 1); // v45 room: N vs N
         if (!RULES[lobby.rule]) lobby.rule = 'tdm';
+        if (!PLAY_MODES[lobby.pm]) lobby.pm = lobby.rule === 'tdm' ? 'ai_tdm' : lobby.rule; // v68p a save from before room modes: TDM with its bots → 虛擬對戰, the rest their own mode
+        lobby.rule = PLAY_MODES[lobby.pm].rule;
         for (const [k, r] of Object.entries(RULES)) { const c = lobby.ruleCfg[k]; if (!c) { lobby.ruleCfg[k] = Object.assign({}, r.def); continue; } if (!r.targets.includes(c.target)) c.target = r.def.target; if (!r.times.includes(c.time)) c.time = r.def.time; } // (v68m each field on its own: a new time option keeps the picked target)
         const loadouts = Array.isArray(s.loadouts) && s.loadouts.length >= 3 ? s.loadouts.slice(0, 3) : this.data.loadouts; // v45: 5 sets → 3
         const loadoutsApex = Array.isArray(s.loadoutsApex) && s.loadoutsApex.length >= 3 ? s.loadoutsApex.slice(0, 3) : this.data.loadoutsApex;
@@ -1287,4 +1311,5 @@ function loadoutDefs(mode, loadout) {
 
 
 export { b64bytes };
+export { MODE_TABS, PLAY_MODES, modeMaps, playMode };
 export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, setGpuIntegrated, gpuIntegrated, shotRng, sleep, weaponStats, wrapAngle };

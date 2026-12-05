@@ -1,4 +1,4 @@
-import { activeLoadouts, activeQuality, APEX, apexShield, BOT_POOLS, calcDamage, CANNON, CFG, clamp, FrameProfiler, FREEZE_TIME, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, MODES, nextFrame, PART_MULT, pick, POINTS, rand, RoomEnvironment, RULES, setGunSet, Settings, Sky, THREE, TMP_V1, TMP_V2, TMP_V3, WEAPON_DATABASE, WEAPON_DEFS, wrapAngle } from './01_core.js';
+import { playMode, activeLoadouts, activeQuality, APEX, apexShield, BOT_POOLS, calcDamage, CANNON, CFG, clamp, FrameProfiler, FREEZE_TIME, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, MODES, nextFrame, PART_MULT, pick, POINTS, rand, RoomEnvironment, RULES, setGunSet, Settings, Sky, THREE, TMP_V1, TMP_V2, TMP_V3, WEAPON_DATABASE, WEAPON_DEFS, wrapAngle } from './01_core.js';
 import { CAO } from './03_textures.js';
 import { CharacterMotor, CollisionWorld, PEN, PEN_BODY, PEN_MAX, PEN_PANEL, PEN_PART } from './04_collision.js';
 import { Effects, PhysicsWorld } from './05_physics_fx.js';
@@ -10,7 +10,7 @@ import { BTN } from './12b_cmd.js';
 import { NET_WEAPONS, netV3 } from './12c_netutil.js';
 import { WeaponSystem } from './11_weaponsystem.js';
 import { Player } from './12_player.js';
-import { Bot, TeamIntel, soldierCorpse } from './13_bots.js';
+import { Bot, TeamHQ, TeamIntel, soldierCorpse } from './13_bots.js';
 import { AIDebug } from './14c_aidebug.js';
 import { createRule } from './15b_rules.js';
 /* =====================================================================
@@ -92,7 +92,7 @@ class Match {
     const tg = performance.now(); await ensureGunModels(activeLoadouts(this.gunSet).flatMap((l) => loadoutDefs(this.mode, l))); try { app.makeIcons(); } catch (e) { console.warn('weapon icons', e); } // (v68k their icons, now that their models are in) // v65j only the guns of your three loadouts (F1–F3) if (window.__loadT) window.__loadT['gun models'] = Math.round(performance.now() - tg); // v45 Blender gun models (GLB) must be parsed before the viewmodels are built
     this.weapons = new WeaponSystem(this, loadoutDefs(this.mode, activeLoadouts(this.gunSet)[this.loadoutIndex])); this.weapons.setEnvironment(this.vmEnv || this.scene.environment);
     this.combatants.push(this.player);
-    if (!this.isClient) {
+    if (!this.isClient && playMode(this.config).bots) { // v68p only the AI modes bring bots (SF2: 虛擬對戰); the others are people only
       for (let i = 0; i < this.config.allies - 1; i++) this.bots.push(new Bot(this, 'alpha', i, this.botWeapon()));
       for (let i = 0; i < this.config.enemies; i++) this.bots.push(new Bot(this, 'bravo', i, this.botWeapon()));
     }
@@ -100,6 +100,8 @@ class Match {
     for (const b of this.bots) this.wantGun(b.def); // v67l the guns in play: their models load during the countdown (Match._gunQueue)
     this.combatants.forEach((c, i) => { c.netId = i + 1; this.refit(c); }); this.netSeq = this.combatants.length; // v25: stable ids (network snapshots, seeded spread)
     this.spawns = { alpha: this.makeSpawns('alpha'), bravo: this.makeSpawns('bravo') }; this.pruneSpawnLOS();
+    this.respawnPts = this.makeRespawns(); // v68p SF2's random respawn points
+    this.roamPts = this.makeRoamPoints(); this.hq = { alpha: new TeamHQ(this, 'alpha'), bravo: new TeamHQ(this, 'bravo') }; // v68p the bots' team HQs (SF2 SFHeadQuarters)
     this.spawnLOS = this.checkSpawnLOS(); window.__debug = Object.assign(window.__debug || {}, { map: def.id, spawnLOS: this.spawnLOS.visible > 0, spawnLOSPairs: this.spawnLOS });
     this.playerModel = app.soldiers.create(this.player.team, 'm4'); this.playerModel.root.scale.setScalar(this.def.traversal ? 1 : CFG.player.bodyScale); this.playerModel.root.visible = false; this.scene.add(this.playerModel.root); // third-person you, for killcams
     this.rules.init();
@@ -272,7 +274,94 @@ class Match {
     }
     return best;
   }
-  pickSpawn(team, taken = [], forward = true) {
+  /* v68p SF2's random respawn (user 12-05: you do not come back where you started — SF2 respawns you somewhere quieter, near a
+     teammate and away from the fight). SFGameInfo.BaseChoosePlayerStart → SFRandomRespawn.GetPlayerStartByDefault once the map has
+     respawn-only starts (bOnlyUseToRespawn) and the player has died: every (teammate, respawn point) pair with the point within
+     FriendRadiusForRespawn 20 m of the teammate (height counts ×8) and no enemy within the point's EnemyRadiusForRespawn (15.2 m, or
+     its own: Desert Camp's 25.4 m), not used in the last 1.5 s; teammates with 4+ teammates within 30 m are skipped when the team has
+     more than 4 (no spawning into a crowd); best = closest to the teammate / farthest from the enemies (friendD²/R² − (enemyD²/r² − 1));
+     else a random point with no enemy within its radius; else the point farthest from the enemies. The first spawn of a round stays at
+     the base. SF2 maps use their own points (tools/sf2_respawn.py; a map with none respawns at its bases, like SF2's Cannon); the other
+     maps get points spread over their walkable floor (farthest-point sampling of the nav graph). docs/research/sf2/respawn-and-roaming.md */
+  makeRespawns() {
+    const def = this.def;
+    if (def.respawnPoints) { const r = def.respawnPoints(this); if (r !== undefined) return r; } // (null: this map respawns at its bases)
+    const nav = this.nav, A = this.spawns.alpha.pts, B = this.spawns.bravo.pts; if (!nav || !A.length || !B.length) return null;
+    const cen = (P) => P.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(P.length), ca = cen(A), cb = cen(B);
+    // the part of the graph both bases reach (no island a soldier cannot walk out of)
+    const s0 = nav.nearest(A[0], false); if (!s0) return null;
+    const seen = new Uint8Array(nav.nodes.length), stack = [s0.id]; seen[s0.id] = 1;
+    while (stack.length) { const id = stack.pop(); for (const e of nav.nodes[id].edges) if (!seen[e.to] && nav.nodes[e.to].ok) { seen[e.to] = 1; stack.push(e.to); } }
+    let pool = nav.valid.filter((n) => seen[n.id] && Math.hypot(n.p.x - ca.x, n.p.z - ca.z) > 12 && Math.hypot(n.p.x - cb.x, n.p.z - cb.z) > 12);
+    if (pool.length > 24000) { const k = Math.ceil(pool.length / 24000); pool = pool.filter((_, i) => i % k === 0); }
+    const H = CFG.player.height, col = this.collision, open = (n) => { let c = 0; nav.near(n.p, 3.2, (m) => { if (m.ok && Math.abs(m.p.y - n.p.y) < 0.5 && Math.hypot(m.p.x - n.p.x, m.p.z - n.p.z) < 3.2) c++; }); return c; };
+    const oc = []; for (let i = 0; i < pool.length; i += Math.max(1, Math.floor(pool.length / 200))) oc.push(open(pool[i])); oc.sort((a, b) => a - b);
+    const thr = Math.max(2, Math.floor((oc[oc.length >> 1] || 0) * 0.75)); // (open ground: as many neighbours as most of the map's nodes have — the graphs' spacing differs)
+    const cells = new Set(pool.map((n) => Math.floor(n.p.x / 4) + ',' + Math.floor(n.p.z / 4))).size, K = clamp(Math.round(cells / 10), 12, 72);
+    const out = [], dmin = new Float32Array(pool.length).fill(1e9), mx = (ca.x + cb.x) / 2, mz = (ca.z + cb.z) / 2;
+    let cur = pool.reduce((b, n, i) => (Math.hypot(n.p.x - mx, n.p.z - mz) < Math.hypot(pool[b].p.x - mx, pool[b].p.z - mz) ? i : b), 0);
+    const eye = new THREE.Vector3(), to = new THREE.Vector3();
+    for (let guard = 0; out.length < K && guard < K * 4 && cur >= 0; guard++) {
+      const n = pool[cur]; dmin[cur] = -1;
+      if (open(n) >= thr && col.fits(n.p.x, n.p.y + 0.05, n.p.z, 0.42, H)) {
+        let yaw = Math.atan2(-(mx - n.p.x), -(mz - n.p.z)), best = -1; eye.set(n.p.x, n.p.y + CFG.player.eye, n.p.z); // facing: the most open of 8 ways (ties: the map's middle)
+        for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, dx = -Math.sin(a), dz = -Math.cos(a); let len = 0; for (const L of [3, 7, 13]) { if (col.segmentClear(eye, to.set(eye.x + dx * L, eye.y, eye.z + dz * L))) len = L; else break; } if (len > best + 0.5) { best = len; yaw = a; } }
+        const p = n.p.clone(); p.spawnYaw = yaw; out.push({ p, er: 15.24, t: -9 });
+        for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0) { const d = (pool[i].p.x - n.p.x) ** 2 + (pool[i].p.z - n.p.z) ** 2 + ((pool[i].p.y - n.p.y) * 4) ** 2; if (d < dmin[i]) dmin[i] = d; }
+      } else { for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0 && pool[i].p.distanceToSquared(n.p) < 2.5) dmin[i] = -1; } // a cramped spot: drop its neighbours too
+      cur = -1; let bd = -1; for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) { bd = dmin[i]; cur = i; }
+    }
+    return out.length >= 6 ? out : null;
+  }
+  // v68p the bots' roam points (TeamHQ): the reachable floor sampled evenly (farthest-point, ~1 per 6 walkable 4 m cells, 16–120),
+  // the map's own patrol waypoints included
+  makeRoamPoints() {
+    const nav = this.nav, A = this.spawns.alpha.pts; if (!nav || !A.length) return [];
+    const s0 = nav.nearest(A[0], false); if (!s0) return [];
+    const seen = new Uint8Array(nav.nodes.length), stack = [s0.id]; seen[s0.id] = 1;
+    while (stack.length) { const id = stack.pop(); for (const e of nav.nodes[id].edges) if (!seen[e.to] && nav.nodes[e.to].ok) { seen[e.to] = 1; stack.push(e.to); } }
+    let pool = nav.valid.filter((n) => seen[n.id]); if (pool.length > 24000) { const k = Math.ceil(pool.length / 24000); pool = pool.filter((_, i) => i % k === 0); }
+    if (!pool.length) return [];
+    const cells = new Set(pool.map((n) => Math.floor(n.p.x / 4) + ',' + Math.floor(n.p.z / 4))).size, K = clamp(Math.round(cells / 6), 16, 120);
+    const out = (this.patrol || []).map((p) => p.clone()), dmin = new Float32Array(pool.length).fill(1e9);
+    const mark = (q) => { for (let i = 0; i < pool.length; i++) { const p = pool[i].p, d = (p.x - q.x) ** 2 + (p.z - q.z) ** 2 + ((p.y - q.y) * 4) ** 2; if (d < dmin[i]) dmin[i] = d; } };
+    for (const q of out) mark(q);
+    if (!out.length) { out.push(pool[0].p.clone()); mark(pool[0].p); }
+    while (out.length < K) { let bi = -1, bd = 4; for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) { bd = dmin[i]; bi = i; } if (bi < 0) break; out.push(pool[bi].p.clone()); mark(pool[bi].p); }
+    return out;
+  }
+  _randomRespawn(team, who = null) {
+    const R = this.respawnPts; if (!R || !R.length || !this.rules.respawns || this.phase !== 'live') return null;
+    const now = this.time, FR2 = 20 * 20, HW = 8, members = this.combatants.filter((c) => c.team === team && !c.removed);
+    let mates = members.filter((c) => c.alive && c !== who);
+    const foes = this.combatants.filter((c) => c.alive && c.team !== team && !c.removed);
+    if (members.length > 4) mates = mates.filter((m) => { let n = 0; for (const o of mates) if (o !== m && o.motor.pos.distanceToSquared(m.motor.pos) < 30 * 30) n++; return n < 4; });
+    const ed = new Map(), foeD2 = (r) => { let d = ed.get(r); if (d === undefined) { d = Infinity; for (const f of foes) d = Math.min(d, f.motor.pos.distanceToSquared(r.p)); ed.set(r, d); } return d; };
+    const cands = [];
+    for (const m of mates) for (const r of R) {
+      if (now - r.t < 1.5) continue;
+      const dx = r.p.x - m.motor.pos.x, dz = r.p.z - m.motor.pos.z, dy = (r.p.y - m.motor.pos.y) * HW, fd2 = dx * dx + dz * dz + dy * dy;
+      if (fd2 >= FR2) continue;
+      const e2 = foeD2(r), er2 = r.er * r.er; if (e2 - er2 <= 0) continue;
+      cands.push([fd2 / FR2 - (Math.min(e2, 1e6) / er2 - 1), r]);
+    }
+    cands.sort((a, b) => a[0] - b[0]);
+    const eye = TMP_V1, at = TMP_V2, free = (r) => {
+      for (const c of this.combatants) if (c.alive && !c.removed && c.motor.pos.distanceToSquared(r.p) < 0.95 * 0.95) return false;
+      at.set(r.p.x, r.p.y + CFG.player.eye, r.p.z); let n = 0; // (ours: not in an enemy's open view within 50 m — at most 4 rays a point)
+      for (const f of foes) { if (f.motor.pos.distanceToSquared(r.p) > 2500) continue; if (++n > 4) break; if (this.collision.segmentClear(f.eyePos(eye), at)) return false; }
+      return true;
+    };
+    let sel = null;
+    for (let i = 0; i < cands.length && i < 12 && !sel; i++) if (free(cands[i][1])) sel = cands[i][1];
+    if (!sel) { const sh = R.slice(); for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; }
+      for (const r of sh) if (now - r.t >= 1.5 && foeD2(r) > r.er * r.er && free(r)) { sel = r; break; } }
+    if (!sel) for (const r of R) if (!sel || foeD2(r) > foeD2(sel)) sel = r;
+    if (!sel) return null;
+    sel.t = now; return sel.p;
+  }
+  pickSpawn(team, taken = [], forward = true, who = null) {
+    if (forward) { const r = this._randomRespawn(team, who); if (r) return r; }
     const fw = forward ? this._forwardZone(team) : null, S = fw || this.spawns[team];
     let best = S.pts[0], bestScore = -Infinity;
     for (const p of S.pts) {
@@ -661,6 +750,7 @@ class Match {
     const head = part === 'head' && def.kind !== 'grenade', hud = this.app.hud, p = this.player;
     if (this.net && this.net.role === 'host') this.net.onKill(victim, killer, def, head, dir, opts);
     victim.deaths++;
+    if (this.hq && this.hq[victim.team]) this.hq[victim.team].onDeath(victim, killer); // v68p the team HQ hears of it (route avoidance, killer report, camper check)
     this.rules.onDeath(victim);
     this.dropOnDeath(victim, dir);
     this._die(victim, killer, def, dir);
@@ -1007,16 +1097,16 @@ class Match {
     const p = this.player, respawns = this.rules.respawns, live = respawns && this.phase === 'live';
     for (const b of this.bots) {
       b.simUpdate(h);
-      if (!b.alive && live) { b.respawnT -= h; if (b.respawnT <= 0) { const sp = this.pickSpawn(b.team); b.respawn(sp, sp.spawnYaw ?? this.spawns[b.team].yaw); } }
+      if (!b.alive && live) { b.respawnT -= h; if (b.respawnT <= 0) { const sp = this.pickSpawn(b.team, [], true, b); b.respawn(sp, sp.spawnYaw ?? this.spawns[b.team].yaw); } }
     }
     for (const np of this.humans) {
       np.simUpdate(h);
-      if (!np.alive && live) { np.respawnT -= h; if (np.respawnT <= 0) { const sp = this.pickSpawn(np.team); np.respawn(sp, sp.spawnYaw ?? this.spawns[np.team].yaw); } }
+      if (!np.alive && live) { np.respawnT -= h; if (np.respawnT <= 0) { const sp = this.pickSpawn(np.team, [], true, np); np.respawn(sp, sp.spawnYaw ?? this.spawns[np.team].yaw); } }
     }
     if (p.alive) { if (p.spawnProtect > 0) p.spawnProtect = Math.max(0, p.spawnProtect - h); }
     else if (respawns) {
       p.respawnT -= h;
-      if (!client && p.respawnT <= 0 && this.phase === 'live') { const sp = this.pickSpawn(p.team); p.respawn(sp, sp.spawnYaw ?? this.spawns[p.team].yaw); this.app.hud.showDeath(false); }
+      if (!client && p.respawnT <= 0 && this.phase === 'live') { const sp = this.pickSpawn(p.team, [], true, p); p.respawn(sp, sp.spawnYaw ?? this.spawns[p.team].yaw); this.app.hud.showDeath(false); }
     }
     if (!client) this.rules.tick(h);
   }

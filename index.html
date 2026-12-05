@@ -246,7 +246,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 .lb-char canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .lb-me{position:absolute;left:14px;top:12px;text-shadow:0 1px 3px #000}.lb-me b{display:block;font-size:20px;color:var(--gold);letter-spacing:1px}.lb-me span{font-size:13px;color:var(--dim)}
 .lb-char .lb-chat{position:absolute;left:0;right:0;bottom:0;height:300px;background:linear-gradient(180deg,rgba(6,10,14,0),rgba(6,10,14,.42) 22%,rgba(6,10,14,.6));border:0;border-radius:0;padding-top:40px}
-.team-col li.empty{border:0;border-bottom:1px solid rgba(255,255,255,.05);border-radius:0;background:rgba(255,255,255,.012)}
+.team-col li.empty{border:0;border-bottom:1px solid rgba(255,255,255,.05);border-radius:0;background:rgba(255,255,255,.012)}.team-col li.empty.open .nm{color:var(--faint);letter-spacing:4px}
 .team-col li .rank svg{width:20px;height:20px;display:block;filter:drop-shadow(0 0 3px rgba(255,200,60,.6))}
 .team-col header .stepper{margin-left:auto}.team-col header span:empty{display:none}
 .lb-right{display:flex;flex-direction:column;gap:10px;min-width:0;height:782px}
@@ -310,6 +310,24 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 #lbInvLinkTxt{display:block;width:100%;margin-top:8px;height:30px;font:13px Consolas,monospace;color:var(--hud);background:#060908;border:1px solid rgba(255,255,255,.14);border-radius:3px;padding:0 8px;user-select:text;-webkit-user-select:text}
 #lbInvCode{display:block;font:700 44px/1.1 Consolas,monospace;letter-spacing:8px;color:var(--accent);margin-top:4px;text-shadow:0 0 18px rgba(125,255,166,.35)}
 .inv-pub{display:flex;align-items:center;gap:9px;padding:13px 0 2px;font-size:14px;color:var(--hud);cursor:pointer}.inv-pub input{accent-color:var(--accent);width:16px;height:16px}
+/* v68p room lock (the room bar's 🔓 / 🔒 button and its pop-up, the invite pop-up's look) */
+.lb-room .inv.lk{display:inline-block;vertical-align:middle;margin-left:10px;letter-spacing:0}.lb-room .inv.lk>.btn{padding:4px 12px;font-size:14px}.lb-room .inv.lk>.btn.on{color:#ffd27a;border-color:rgba(255,210,122,.6)}
+.lb-room .inv.lk .inv-pop{left:-20px;right:auto;width:440px}.lb-room .inv.lk .inv-pop::before{left:40px;right:auto}.lb-room .inv-row{border-bottom:0}
+.lk-in{display:flex;gap:8px;margin-top:10px}.lk-in input,.hm-pw input,.hp-in input{width:120px;font:700 20px Consolas,monospace;letter-spacing:6px;text-align:center;color:var(--accent);background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:6px 8px;outline:none}
+.lk-in input:focus,.hm-pw input:focus,.hp-in input:focus{border-color:var(--accent)}#lbPwMsg,#hpMsg{font-size:13px;color:#ffd27a;margin-top:6px;min-height:16px}
+#lobby.guest .inv.lk>.btn{pointer-events:none}
+/* v68p 選擇模式 (create room) */
+#hubModeModal .mz.hm{width:1100px;max-height:none;overflow:visible}.hm-body{display:grid;grid-template-columns:170px 1fr 330px;gap:14px;min-height:470px}
+.hm-tabs{display:flex;flex-direction:column;gap:6px}.hm-tabs button{cursor:pointer;text-align:left;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.3);color:var(--hud);border-radius:3px;padding:12px 14px;font:700 17px var(--font);letter-spacing:2px}
+.hm-tabs button small{display:block;font-size:11px;letter-spacing:3px;color:var(--faint);margin-top:2px}.hm-tabs button.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;color:var(--accent)}
+.hm-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:520px}.hm-list button{cursor:pointer;display:grid;grid-template-columns:1fr auto;align-items:center;text-align:left;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--hud);border-radius:4px;padding:12px 16px;font-family:var(--font)}
+.hm-list button b{font-size:19px;letter-spacing:3px}.hm-list button small{grid-column:1;font-size:12px;letter-spacing:2px;color:var(--faint)}.hm-list button em{grid-row:1/3;grid-column:2;font-style:normal;font-size:12px;letter-spacing:1px;padding:3px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.2);color:var(--dim)}
+.hm-list button em.ai{color:#06140b;background:var(--accent);border-color:var(--accent)}.hm-list button:hover{border-color:rgba(125,255,166,.5)}.hm-list button.on{border-color:var(--accent);background:rgba(125,255,166,.08);box-shadow:0 0 0 1px var(--accent) inset}
+.hm-info{display:flex;flex-direction:column;gap:8px;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.08);border-radius:4px;padding:16px}.hm-info h4{font-size:24px;letter-spacing:4px;color:var(--accent)}.hm-info>small{font-size:12px;letter-spacing:3px;color:var(--faint)}
+.hm-info p{font-size:14px;line-height:1.65;color:var(--dim)}.hm-maps{font-size:13px;line-height:1.7;color:var(--hud);max-height:150px;overflow-y:auto}.hm-maps b{display:block;font-size:12px;letter-spacing:3px;color:var(--faint)}
+.hm-pw{display:flex;flex-direction:column;gap:6px;margin-top:auto;font-size:14px;color:var(--hud)}.hm-pw small{display:block;font-size:12px;color:var(--faint)}.hm-info .btn.start{width:100%;margin-top:6px;height:64px;padding:0;font-size:26px;letter-spacing:4px;background:linear-gradient(180deg,#ffd257,#f39a12);color:#2a1700;border:2px solid #ffe08a;box-shadow:0 0 22px rgba(255,180,40,.35)}
+#hubPwModal .mz.hp{width:440px}#hubPwModal p{font-size:15px;color:var(--dim);line-height:1.6;margin-bottom:12px}.hp-in{display:flex;gap:10px}.hp-in .btn{padding:6px 22px}
+#hubRooms .room .lock{color:#ffd27a;margin-right:6px;font-size:15px}#hubRooms .room .ai{font-size:11px;color:#06140b;background:var(--accent);border-radius:2px;padding:1px 5px;margin-left:6px;vertical-align:2px}
 .inv-pub small{color:var(--dim)}
 #lbInvMsg{font-size:13px;color:var(--accent);min-height:17px;margin-top:8px}
 #roomToast{position:fixed;left:50%;top:86px;transform:translateX(-50%);z-index:30;padding:10px 24px;background:rgba(6,10,8,.94);border:1px solid rgba(125,255,166,.5);border-radius:4px;font-size:17px;font-weight:700;letter-spacing:1px;color:var(--accent);opacity:0;pointer-events:none;white-space:nowrap;zoom:var(--ui,1)}
@@ -837,7 +855,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
   </div>
   <div class="hub-main">
     <section class="hub-actions">
-      <button class="hub-card" id="hubCreate"><i>＋</i><b>建立房間</b><em>CREATE ROOM</em><span>選地圖、模式和 Bot 人數。房間一建立就有 6 位數代碼，<br>在出發前就能邀請朋友進來。</span></button>
+      <button class="hub-card" id="hubCreate"><i>＋</i><b>建立房間</b><em>CREATE ROOM</em><span>先選模式，再選這個模式能玩的地圖。開好的房間會列在右邊，大家都看得到；<br>不想讓陌生人進來就設 4 位數密碼上鎖。</span></button>
       <div id="hubJoinCard">
         <button class="hub-card" id="hubJoinOpen"><i>⇥</i><b>加入房間</b><em>JOIN ROOM</em><span>輸入朋友給你的 6 位數房間代碼。<br>朋友傳的是邀請連結的話，直接點連結就好。</span></button>
         <div class="hub-join"><div class="in"><input type="text" id="hubCode" inputmode="numeric" placeholder="000 000" autocomplete="off" spellcheck="false"><button class="btn" id="hubJoinGo">加入</button></div>
@@ -850,6 +868,14 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
     <section class="hub-rooms"><header><h3>公開房間 PUBLIC ROOMS</h3><span id="hubRoomsN"></span></header>
       <div id="hubRooms"><div class="empty">正在讀取房間列表…</div></div></section>
   </div>
+  <!-- v68p 選擇模式 (SF2's create-room screen: tabs 經典 / 休閒 / AI / 所有, a mode list, an optional room password, 建立 F2) -->
+  <div class="lb-modal" id="hubModeModal"><div class="mz hm"><header><b>選擇模式 GAME MODE</b><button class="btn ghost" id="hmClose">✕</button></header>
+    <div class="hm-body"><nav class="hm-tabs" id="hmTabs"></nav><div class="hm-list" id="hmList"></div>
+      <aside class="hm-info"><h4 id="hmName"></h4><small id="hmEn"></small><p id="hmDesc"></p><div class="hm-maps" id="hmMaps"></div>
+        <label class="hm-pw"><span>房間密碼 <small>選填 · 4 位數字 · 留空 = 不上鎖</small></span><input type="text" id="hmPw" inputmode="numeric" maxlength="4" placeholder="不上鎖" autocomplete="off" spellcheck="false"></label>
+        <button class="btn start" id="hmCreate">建立房間 (F2)</button></aside></div></div></div>
+  <div class="lb-modal" id="hubPwModal"><div class="mz opt hp"><header><b>🔒 房間已上鎖</b><button class="btn ghost" id="hpClose">✕</button></header>
+    <p id="hpTxt"></p><div class="hp-in"><input type="text" id="hpIn" inputmode="numeric" maxlength="4" placeholder="4 位數密碼" autocomplete="off" spellcheck="false"><button class="btn" id="hpGo">加入</button></div><div id="hpMsg"></div></div></div>
   <div class="lb-foot">WASD 移動 · SHIFT 衝刺 · CTRL/C 蹲(無腳步聲；按住時不會掉下邊緣) · SPACE 跳(對矮牆 = 攀爬翻越) · 右鍵 開鏡 · 1-6 武器 · F 擒拿 · E 互動/佔領 · F1–F3 預約配裝 · 梯子 W/S · Q 快速切換 · R 換彈 · TAB 計分板</div>
 </div></div>
 <div id="roomToast"></div>
@@ -869,13 +895,14 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 <div id="lobby" class="screen"><div class="lbz">
   <div class="lb-top">
     <div class="lb-brand">SPECIAL FORCE <span>2</span><small>TACTICAL PROTOTYPE · v33</small></div>
-    <div class="lb-room"><span class="rmk">ROOM</span><span id="lbCodeTxt">——— ———</span><b id="lbRoomName" hidden></b><span id="lbStatus" hidden></span></div>
+    <div class="lb-room"><span class="rmk">ROOM</span><span id="lbCodeTxt">——— ———</span><div class="inv lk"><button class="btn ghost" id="lbLock" title="房間密碼">🔓 公開</button>
+      <div class="inv-pop" id="lbLockPop"><div class="inv-row"><div class="tx"><h4><i>🔒</i>房間密碼</h4><small>房間一律顯示在大廳的房間列表；上鎖後，別人要輸入這 4 位數密碼才能進來（你邀請的好友不用）</small>
+        <div class="lk-in"><input type="text" id="lbPwIn" inputmode="numeric" maxlength="4" placeholder="4 位數字" autocomplete="off" spellcheck="false"><button class="btn" id="lbPwSet">上鎖</button><button class="btn ghost" id="lbPwOff">解除</button></div><div id="lbPwMsg"></div></div></div></div></div><b id="lbRoomName" hidden></b><span id="lbStatus" hidden></span></div>
     <div class="inv"><button class="btn" id="lbInvite" title="邀請朋友加入這個房間">＋ 邀請朋友</button>
       <div class="inv-pop" id="lbInvPop">
         <div class="inv-row"><div class="tx"><h4><i>🔗</i>邀請連結</h4><small>傳給朋友，對方點開就直接進入這個房間</small><input type="text" id="lbInvLinkTxt" readonly></div><button class="btn ghost" id="lbInvLink">複製連結</button></div>
         <div class="inv-row"><div class="tx"><h4><i>#</i>房間代碼</h4><small>朋友在大廳按「加入房間」，輸入這 6 個數字</small><code id="lbInvCode"></code></div><button class="btn ghost" id="lbInvCopy">複製代碼</button></div>
         <div class="inv-fr" id="lbInvFriends"></div>
-        <label class="inv-pub" id="lbPubRow"><input type="checkbox" id="lbPub">公開到大廳的房間列表 <small>（不認識的人也能加入）</small></label>
         <div id="lbInvMsg"></div>
       </div></div>
     <button class="btn ghost" id="lbFriends" title="好友名單">👥 好友</button>
@@ -4602,6 +4629,25 @@ var RULES = {
   // v65z SFCaptureGame
   dom: { name: "佔領戰", desc: "按住 E 6 秒佔領 A/B/C · 佔點隨時間得分 · 全佔封鎖對手得分", unit: "分", targets: [150, 250, 400], times: [0], timeUnit: "min", def: { target: 250, time: 0 } }
 };
+var MODE_TABS = [
+  { id: "classic", name: "經典模式", en: "CLASSIC" },
+  { id: "casual", name: "休閒模式", en: "CASUAL" },
+  { id: "ai", name: "AI 模式", en: "AI" },
+  { id: "all", name: "所有模式", en: "ALL" }
+];
+var PLAY_MODES = {
+  tdm: { name: "團隊死鬥", en: "TEAM DEATHMATCH", tab: "classic", rule: "tdm", bots: false, sf2: "TeamDeathGame", desc: "真人對戰 · 陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝" },
+  rounds: { name: "回合殲滅", en: "ELIMINATION", tab: "classic", rule: "rounds", bots: false, sf2: "RoundTDMGame", desc: "真人對戰 · 陣亡本回合不復活 · 先贏得指定回合數" },
+  relic: { name: "奪取戰", en: "SEIZURE", tab: "classic", rule: "relic", bots: false, sf2: "SeizureGame", desc: "真人對戰 · 藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制" },
+  tower: { name: "佔領模式", en: "CAPTURE", tab: "casual", rule: "tower", bots: false, sf2: "CaptureMode", desc: "真人對戰 · SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖", maps: /* @__PURE__ */ __name((d) => !!(d.objectives && d.objectives.cap), "maps") },
+  dom: { name: "佔領戰", en: "DOMINATION", tab: "casual", rule: "dom", bots: false, sf2: null, desc: "真人對戰 · 按住 E 佔領 A/B/C 三個據點，佔點隨時間得分" },
+  ai_tdm: { name: "虛擬對戰", en: "AI TEAM DEATHMATCH", tab: "ai", rule: "tdm", bots: true, sf2: "AITeamDeathGame", desc: "真人 + AI 機器人的團隊死鬥 · 空位由 AI 補滿 · 可調 AI 難易度" }
+};
+var playMode = /* @__PURE__ */ __name((L) => PLAY_MODES[L && L.pm] || PLAY_MODES.ai_tdm, "playMode");
+var modeMaps = /* @__PURE__ */ __name((pm, maps) => {
+  const f = (PLAY_MODES[pm] || PLAY_MODES.ai_tdm).maps;
+  return maps.map((d, i) => i).filter((i) => !f || f(maps[i]));
+}, "modeMaps");
 var FREEZE_TIME = 5;
 var DIFFICULTY = [
   { name: "簡單", react: 0.8, reactBy: [0.6, 0.8, 1], chase: 7, hear: 0.8, tactic: [1, 0.5], aimErr: 0.08, headChance: 0.03, turn: 4.2, burst: [2, 4], burstGap: [0.6, 1], strafe: 0, view: 42, nade: 0.12, settle: 1.1, track: 4 },
@@ -4768,7 +4814,8 @@ var Settings = {
     lobby: {
       map: 5,
       mode: "general",
-      rule: "dom",
+      pm: "ai_tdm",
+      rule: "tdm",
       difficulty: 1,
       allies: 6,
       enemies: 6,
@@ -4787,6 +4834,8 @@ var Settings = {
         if (lobby.loadout > 2) lobby.loadout = 0;
         lobby.enemies = lobby.allies = Math.max(lobby.allies | 0, 1);
         if (!RULES[lobby.rule]) lobby.rule = "tdm";
+        if (!PLAY_MODES[lobby.pm]) lobby.pm = lobby.rule === "tdm" ? "ai_tdm" : lobby.rule;
+        lobby.rule = PLAY_MODES[lobby.pm].rule;
         for (const [k, r] of Object.entries(RULES)) {
           const c = lobby.ruleCfg[k];
           if (!c) {
@@ -18567,6 +18616,26 @@ function sf2TriMap(def) {
       }
       return { pts: pts.length ? pts : [new THREE.Vector3(...S[0].pos)], yaw: S[0].yaw };
     },
+    // v68p SF2's respawn-only starts (respawnKinds: one digit per meta.starts entry, tools/sf2_respawn.py — 0 base, 1 respawn point with
+    // SF2's default EnemyRadiusForRespawn 600 uu, 2 with its own 1000 uu); a map whose starts are all bases respawns at them (SF2's Cannon)
+    respawnPoints(game) {
+      const K = this.respawnKinds, all = this._s2 && this._s2.meta.starts;
+      if (!K || !all) return void 0;
+      if (K.length !== all.length) {
+        console.warn("respawnKinds: " + K.length + " digits, " + all.length + " starts");
+        return void 0;
+      }
+      const out = [], col = game.collision;
+      all.forEach((s, i) => {
+        if (K[i] === "0") return;
+        const g = col.groundBelow(s.pos[0], s.pos[1] + 1.2, s.pos[2], 0.3, 3, 0);
+        if (!g || !col.fits(s.pos[0], g.y + 0.05, s.pos[2], 0.3, 1.8)) return;
+        const p = new THREE.Vector3(s.pos[0], g.y, s.pos[2]);
+        p.spawnYaw = s.yaw;
+        out.push({ p, er: K[i] === "2" ? 25.4 : 15.24, t: -9 });
+      });
+      return out.length ? out : null;
+    },
     build(b) {
       b.navKeyBase = this._navKeyBase;
       const N = window.SF2_NAV && window.SF2_NAV[this.id];
@@ -18754,7 +18823,9 @@ MAPS.push(sf2TriMap({
   lmK: 3.14,
   stairMat: "dc_stair_002_INST",
   stairKeep: ["dcnew_stair_001_INST"],
-  stairSides: /^dc_stair_003/i
+  stairSides: /^dc_stair_003/i,
+  respawnKinds: "000202020000000000022220222122222202222222222022222022110222111000"
+  // v68p 42 respawn points (tools/sf2_respawn.py Desertcamp)
 }));
 MAPS.push(sf2TriMap({
   id: "sf2_tower",
@@ -18783,8 +18854,9 @@ MAPS.push(sf2TriMap({
   // (v66e user 10-31: the capture room's bake, scale 7–10 against 3.4 below, burnt white through the map's steep LUT — rolled off)
   ladderNav: false,
   // (its tower ladders: bots stuck at their heads)
-  riser: { mesh: /^TW_Satellite_Trigger_001/, at: 119, dur: 1.994, dy: 1, tan: 1.07 }
-  // v67r the console under the point (SF2's InterpActor_3, docs/research/sf2/cannon-capture-rise.md)
+  riser: { mesh: /^TW_Satellite_Trigger_001/, at: 119, dur: 1.994, dy: 1, tan: 1.07 },
+  respawnKinds: "000000000000000000000000"
+  // v68p SF2's Cannon: no respawn-only starts — it respawns at the bases // v67r the console under the point (SF2's InterpActor_3, docs/research/sf2/cannon-capture-rise.md)
 }));
 
 // src/08_nav_input.js
@@ -19070,7 +19142,8 @@ var NavGraph = class _NavGraph {
     return best;
   }
   // seed ≠ 0 → per-bot deterministic cost noise (1.0–1.8× per node), so different bots prefer different routes.
-  findPath(from, to, seed = 0) {
+  // v68p avoid: [{ x, z, r2, k }] — a node within √r2 of a zone costs ×k (a team's recent death spots, a known camper)
+  findPath(from, to, seed = 0, avoid = null) {
     const s = this.nearest(from), g = this.nearest(to);
     const noise = seed ? (id) => {
       const x = Math.sin(id * 12.9898 + seed * 78.233) * 43758.5453;
@@ -19125,7 +19198,12 @@ var NavGraph = class _NavGraph {
       done[cur] = run;
       for (const e of this.nodes[cur].edges) {
         if (done[e.to] === run || !this.nodes[e.to].ok) continue;
-        const ng = gs[cur] + (noise ? e.cost * noise(e.to) : e.cost);
+        let ec = noise ? e.cost * noise(e.to) : e.cost;
+        if (avoid) {
+          const q = this.nodes[e.to].p;
+          for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) ec *= z.k;
+        }
+        const ng = gs[cur] + ec;
         if (seen[e.to] !== run || ng < gs[e.to]) {
           seen[e.to] = run;
           gs[e.to] = ng;
@@ -24656,6 +24734,10 @@ var BotAI = class {
       this.ride.done();
       this.ride = null;
     }
+    const hq = this.game.hq && this.game.hq[this.bot.team];
+    if (hq) hq.release(this.bot);
+    this.hunt = null;
+    this.aloneT = this.game.time || 0;
     this.state = "PATROL";
     this.path = [];
     this.pathIdx = 0;
@@ -24710,8 +24792,9 @@ var BotAI = class {
   }
   setPath(target, noisy = true) {
     if (this.bot.motor.climbing && this.pathIdx < this.path.length) return;
+    const hq = this.game.hq && this.game.hq[this.bot.team];
     this.goal = target.clone();
-    this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0);
+    this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null);
     if (this.path.length && this.path[0].distanceTo(this.bot.motor.pos) < 1.2) this.path.shift();
     this.pathIdx = 0;
     this.stuckT = 0;
@@ -24890,6 +24973,7 @@ var BotAI = class {
     this.lastSeenT = g.time;
     this.nadeChecked = false;
     this.pendingSound = null;
+    if (g.hq) g.hq[bot.team].report(found);
     if (bot.def.kind === "knife") {
       if (this.state !== "MELEE") {
         this.state = "MELEE";
@@ -25014,13 +25098,26 @@ var BotAI = class {
   // the bounds (axis +x); v57 def.aiAxis (full Apex range) gives a diagonal one between the baked spawns, and aiBounds the
   // reachable part of a map with void around it.
   _frame() {
-    const d = this.game.def, A = d.aiAxis;
+    const g = this.game, d = g.def, A = d.aiAxis;
     if (A) return A;
-    const B = d.aiBounds || d.bounds;
-    return { mx: (B.minX + B.maxX) / 2, mz: (B.minZ + B.maxZ) / 2, ax: 1, az: 0, half: (B.maxX - B.minX) / 2, laneHalf: (B.maxZ - B.minZ) / 2 };
+    return g._aiFrame || (g._aiFrame = battleFrame(g));
+  }
+  // v68p where to go next, SF2's way (SFAIController_Solider.ResetRoamTarget → SFHeadQuarters.ProposeRoamingTarget): every 10 s
+  // (AloneRoamingLimit) a bot may be sent to a teammate's fresh enemy report; otherwise the team HQ hands it a far roam point no
+  // teammate is heading for (GetRecommendNavPoint's claim list) — so the team spreads over the whole map instead of one or two lanes.
+  // Each trip gets its own route preference (a new routeSeed).
+  _searchGoal() {
+    const g = this.game, hq = g.hq && g.hq[this.bot.team];
+    if (!hq || !hq.points.length) return this._laneGoal();
+    const force = g.time - this.aloneT > 10;
+    if (force) this.aloneT = g.time;
+    const p = hq.propose(this.bot, force);
+    if (!p) return this._laneGoal();
+    this.routeSeed = 1 + Math.floor(Math.random() * 9999);
+    return p;
   }
   // Carpet search: pick an unchecked area in this bot's own lane, pushing toward the enemy side, away from teammates' goals.
-  _searchGoal() {
+  _laneGoal() {
     const g = this.game, bot = this.bot, F = this._frame(), side = bot.team === "alpha" ? 1 : -1;
     const intel = g.intel[bot.team], mates = g.bots.filter((b) => b !== bot && b.alive && b.team === bot.team);
     const push = clamp(0.25 + this.aggro * 0.5 + g.time / 240, 0, 1), sc0 = Math.max(1, F.half / 100);
@@ -25542,6 +25639,176 @@ var BotAI = class {
     }
     g.emitNoise(bot.motor.pos, def.noise || 30, bot.team, "shot");
     bot.onAttack();
+  }
+};
+function battleFrame(g) {
+  const B = g.def.aiBounds || g.def.bounds, S = g.spawns, cen = /* @__PURE__ */ __name((P) => {
+    let x = 0, z = 0;
+    for (const p of P) {
+      x += p.x;
+      z += p.z;
+    }
+    return [x / P.length, z / P.length];
+  }, "cen");
+  if (!S || !S.alpha.pts.length || !S.bravo.pts.length) return { mx: (B.minX + B.maxX) / 2, mz: (B.minZ + B.maxZ) / 2, ax: 1, az: 0, half: (B.maxX - B.minX) / 2, laneHalf: (B.maxZ - B.minZ) / 2 };
+  const [x0, z0] = cen(S.alpha.pts), [x1, z1] = cen(S.bravo.pts), L = Math.hypot(x1 - x0, z1 - z0) || 1, ax = (x1 - x0) / L, az = (z1 - z0) / L, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+  let half = 1, laneHalf = 1;
+  for (const [x, z] of [[B.minX, B.minZ], [B.maxX, B.minZ], [B.minX, B.maxZ], [B.maxX, B.maxZ]]) {
+    half = Math.max(half, Math.abs((x - mx) * ax + (z - mz) * az));
+    laneHalf = Math.max(laneHalf, Math.abs((z - mz) * ax - (x - mx) * az));
+  }
+  return { mx, mz, ax, az, half, laneHalf };
+}
+__name(battleFrame, "battleFrame");
+var TeamHQ = class {
+  static {
+    __name(this, "TeamHQ");
+  }
+  constructor(m, team) {
+    this.m = m;
+    this.team = team;
+    this.points = m.roamPts || [];
+    this.claims = /* @__PURE__ */ new Map();
+    this.reports = [];
+    this.kills = /* @__PURE__ */ new Map();
+    this.deaths = [];
+    this.campers = [];
+    this._av = null;
+    this._avT = -9;
+  }
+  release(bot) {
+    for (const [i, b] of this.claims) if (b === bot) this.claims.delete(i);
+  }
+  _claim(i, bot) {
+    this.release(bot);
+    this.claims.set(i, bot);
+  }
+  _taken(i, bot) {
+    const b = this.claims.get(i);
+    return !!b && b !== bot && b.alive;
+  }
+  report(enemy, pos = enemy.motor.pos) {
+    if (!enemy || !enemy.alive) return;
+    const now = this.m.time, r = this.reports.find((x) => x.c === enemy);
+    if (r) {
+      r.pos.copy(pos);
+      r.t = now;
+    } else this.reports.push({ c: enemy, pos: pos.clone(), t: now });
+  }
+  // one of ours died (Match.onKill): where (route avoidance), who did it (a report; his kill places for the camper check)
+  onDeath(victim, killer) {
+    const m = this.m, now = m.time;
+    this.release(victim);
+    this.deaths.push({ x: victim.motor.pos.x, z: victim.motor.pos.z, t: now });
+    if (this.deaths.length > 24) this.deaths.shift();
+    this._avT = -9;
+    if (!killer || killer === victim || killer.team === this.team) return;
+    if (killer.alive) this.report(killer);
+    if (killer.isBot) return;
+    const rec = (this.kills.get(killer) || []).filter((k) => now - k.t < 90);
+    rec.push({ x: killer.motor.pos.x, z: killer.motor.pos.z, t: now });
+    if (rec.length > 6) rec.shift();
+    this.kills.set(killer, rec);
+    if (rec.length <= 3) return;
+    const mx = rec.reduce((a, k) => a + k.x, 0) / rec.length, mz = rec.reduce((a, k) => a + k.z, 0) / rec.length;
+    const sd = Math.sqrt(rec.reduce((a, k) => a + (k.x - mx) ** 2 + (k.z - mz) ** 2, 0) / rec.length);
+    if (sd >= 17.8) return;
+    let c = this.campers.find((x) => x.c === killer);
+    if (!c) this.campers.push(c = { c: killer, x: mx, z: mz, t: now, hunters: /* @__PURE__ */ new Set() });
+    else Object.assign(c, { x: mx, z: mz, t: now });
+    for (const h of c.hunters) if (!h.alive || h.ai.hunt !== c) c.hunters.delete(h);
+    this._avT = -9;
+    const free = m.bots.filter((b) => b.alive && b.team === this.team && !c.hunters.has(b) && ["PATROL", "HOLD", "SEARCH"].includes(b.ai.state) && Math.hypot(b.motor.pos.x - mx, b.motor.pos.z - mz) > 15).sort((a, b) => Math.hypot(a.motor.pos.x - mx, a.motor.pos.z - mz) - Math.hypot(b.motor.pos.x - mx, b.motor.pos.z - mz));
+    for (const b of free.slice(0, Math.max(0, 3 - c.hunters.size))) {
+      b.ai.state = "PATROL";
+      b.ai.path = [];
+      b.ai.goal = null;
+      b.ai.departT = 0;
+      b.ai.huntNext = c;
+    }
+  }
+  // path cost multipliers for this team's routes (NavGraph.findPath)
+  avoid() {
+    const now = this.m.time;
+    if (now - this._avT < 1) return this._av;
+    this._avT = now;
+    const z = [];
+    for (const d of this.deaths) if (now - d.t < 40) z.push({ x: d.x, z: d.z, r2: 36, k: 3 });
+    this.campers = this.campers.filter((c) => now - c.t < 60);
+    for (const c of this.campers) z.push({ x: c.x, z: c.z, r2: 144, k: 4 });
+    return this._av = z.length ? z : null;
+  }
+  propose(bot, force) {
+    const m = this.m, now = m.time, my = bot.motor.pos, P = this.points, ai = bot.ai, F = ai._frame();
+    this.reports = this.reports.filter((r) => now - r.t < 8 && r.c.alive);
+    if (ai.hunt) {
+      ai.hunt.hunters.delete(bot);
+      ai.hunt = null;
+    }
+    for (const x of this.campers) for (const h of x.hunters) if (!h.alive || h.ai.hunt !== x) x.hunters.delete(h);
+    const c = ai.huntNext || (this.campers.length && Math.random() < 0.35 ? this.campers.find((x) => now - x.t < 60 && x.hunters.size < 3) : null);
+    ai.huntNext = null;
+    if (c && now - c.t < 60) {
+      const used = [...c.hunters].filter((h) => h.alive && h.ai.hunt === c && h.ai.huntAng !== void 0).map((h) => h.ai.huntAng);
+      let best2 = -1, bs2 = -Infinity, ba = 0;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], d = Math.hypot(p.x - c.x, p.z - c.z);
+        if (d < 14 || d > 32 || this._taken(i, bot)) continue;
+        const a = Math.atan2(p.x - c.x, p.z - c.z);
+        let sep = Math.PI;
+        for (const u of used) sep = Math.min(sep, Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))));
+        if (sep < 1.2) continue;
+        const s = sep - Math.hypot(p.x - my.x, p.z - my.z) / 60 + Math.random() * 0.5;
+        if (s > bs2) {
+          bs2 = s;
+          best2 = i;
+          ba = a;
+        }
+      }
+      if (best2 >= 0) {
+        this._claim(best2, bot);
+        c.hunters.add(bot);
+        ai.hunt = c;
+        ai.huntAng = ba;
+        ai.flankGoal = new THREE.Vector3(c.x, P[best2].y, c.z);
+        ai.state = "FLANK";
+        ai.goalKind = "sound";
+        return P[best2];
+      }
+    }
+    if (force && this.reports.length) {
+      const r = this.reports[Math.floor(Math.random() * this.reports.length)], n = m.bots.filter((b) => b !== bot && b.alive && b.team === this.team && b.ai.huntRef === r.c).length;
+      if (n < 2 && r.pos.distanceTo(my) > 6) {
+        this.release(bot);
+        ai.huntRef = r.c;
+        return r.pos.clone();
+      }
+    }
+    ai.huntRef = null;
+    if (!P.length) return null;
+    const minD = Math.min(26, F.half * 0.45), intel = m.intel[this.team], side = this.team === "alpha" ? 1 : -1, early = clamp(1 - now / 45, 0, 1), av = this.avoid();
+    let best = -1, bs = -Infinity, seen = 0;
+    for (let k = 0, s0 = Math.floor(Math.random() * P.length); k < P.length && seen < 10; k++) {
+      const i = (s0 + k) % P.length, p = P[i];
+      if (this._taken(i, bot) || Math.hypot(p.x - my.x, p.z - my.z) < minD) continue;
+      seen++;
+      let s = Math.random() + intel.stale(p, now) * 0.8;
+      const fwd = ((p.x - F.mx) * F.ax + (p.z - F.mz) * F.az) * side / F.half;
+      s += early * fwd * 0.6;
+      if (av) {
+        for (const z of av) if ((p.x - z.x) ** 2 + (p.z - z.z) ** 2 < z.r2 * 1.5) s -= z.k * 0.3;
+      }
+      if (s > bs) {
+        bs = s;
+        best = i;
+      }
+    }
+    if (best >= 0) {
+      this._claim(best, bot);
+      return P[best];
+    }
+    const E = m.spawns[this.team === "alpha" ? "bravo" : "alpha"].pts, far = E.filter((p) => !ai.goal || p.distanceTo(ai.goal) > minD);
+    return (far.length ? far : E)[Math.floor(Math.random() * (far.length || E.length))] || null;
   }
 };
 var TeamIntel = class {
@@ -27516,6 +27783,7 @@ var RoundsRule = class extends Rule {
   }
   check() {
     const m = this.m, a = m.aliveCount("alpha"), b = m.aliveCount("bravo");
+    if (!m.combatants.some((c) => c.team === "alpha" && !c.removed) || !m.combatants.some((c) => c.team === "bravo" && !c.removed)) return;
     if (a === 0 || b === 0) m.endRound(a === 0 && b === 0 ? null : a === 0 ? "bravo" : "alpha", a === 0 && b === 0 ? "雙方同歸於盡" : "全員殲滅");
   }
   timeUp() {
@@ -28358,7 +28626,7 @@ var Match = class _Match {
     this.weapons = new WeaponSystem(this, loadoutDefs(this.mode, activeLoadouts(this.gunSet)[this.loadoutIndex]));
     this.weapons.setEnvironment(this.vmEnv || this.scene.environment);
     this.combatants.push(this.player);
-    if (!this.isClient) {
+    if (!this.isClient && playMode(this.config).bots) {
       for (let i = 0; i < this.config.allies - 1; i++) this.bots.push(new Bot(this, "alpha", i, this.botWeapon()));
       for (let i = 0; i < this.config.enemies; i++) this.bots.push(new Bot(this, "bravo", i, this.botWeapon()));
     }
@@ -28371,6 +28639,9 @@ var Match = class _Match {
     this.netSeq = this.combatants.length;
     this.spawns = { alpha: this.makeSpawns("alpha"), bravo: this.makeSpawns("bravo") };
     this.pruneSpawnLOS();
+    this.respawnPts = this.makeRespawns();
+    this.roamPts = this.makeRoamPoints();
+    this.hq = { alpha: new TeamHQ(this, "alpha"), bravo: new TeamHQ(this, "bravo") };
     this.spawnLOS = this.checkSpawnLOS();
     window.__debug = Object.assign(window.__debug || {}, { map: def.id, spawnLOS: this.spawnLOS.visible > 0, spawnLOSPairs: this.spawnLOS });
     this.playerModel = app.soldiers.create(this.player.team, "m4");
@@ -28627,7 +28898,205 @@ var Match = class _Match {
     }
     return best;
   }
-  pickSpawn(team, taken = [], forward = true) {
+  /* v68p SF2's random respawn (user 12-05: you do not come back where you started — SF2 respawns you somewhere quieter, near a
+     teammate and away from the fight). SFGameInfo.BaseChoosePlayerStart → SFRandomRespawn.GetPlayerStartByDefault once the map has
+     respawn-only starts (bOnlyUseToRespawn) and the player has died: every (teammate, respawn point) pair with the point within
+     FriendRadiusForRespawn 20 m of the teammate (height counts ×8) and no enemy within the point's EnemyRadiusForRespawn (15.2 m, or
+     its own: Desert Camp's 25.4 m), not used in the last 1.5 s; teammates with 4+ teammates within 30 m are skipped when the team has
+     more than 4 (no spawning into a crowd); best = closest to the teammate / farthest from the enemies (friendD²/R² − (enemyD²/r² − 1));
+     else a random point with no enemy within its radius; else the point farthest from the enemies. The first spawn of a round stays at
+     the base. SF2 maps use their own points (tools/sf2_respawn.py; a map with none respawns at its bases, like SF2's Cannon); the other
+     maps get points spread over their walkable floor (farthest-point sampling of the nav graph). docs/research/sf2/respawn-and-roaming.md */
+  makeRespawns() {
+    const def = this.def;
+    if (def.respawnPoints) {
+      const r = def.respawnPoints(this);
+      if (r !== void 0) return r;
+    }
+    const nav = this.nav, A = this.spawns.alpha.pts, B = this.spawns.bravo.pts;
+    if (!nav || !A.length || !B.length) return null;
+    const cen = /* @__PURE__ */ __name((P) => P.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(P.length), "cen"), ca = cen(A), cb = cen(B);
+    const s0 = nav.nearest(A[0], false);
+    if (!s0) return null;
+    const seen = new Uint8Array(nav.nodes.length), stack = [s0.id];
+    seen[s0.id] = 1;
+    while (stack.length) {
+      const id = stack.pop();
+      for (const e of nav.nodes[id].edges) if (!seen[e.to] && nav.nodes[e.to].ok) {
+        seen[e.to] = 1;
+        stack.push(e.to);
+      }
+    }
+    let pool = nav.valid.filter((n) => seen[n.id] && Math.hypot(n.p.x - ca.x, n.p.z - ca.z) > 12 && Math.hypot(n.p.x - cb.x, n.p.z - cb.z) > 12);
+    if (pool.length > 24e3) {
+      const k = Math.ceil(pool.length / 24e3);
+      pool = pool.filter((_, i) => i % k === 0);
+    }
+    const H = CFG.player.height, col = this.collision, open = /* @__PURE__ */ __name((n) => {
+      let c = 0;
+      nav.near(n.p, 3.2, (m) => {
+        if (m.ok && Math.abs(m.p.y - n.p.y) < 0.5 && Math.hypot(m.p.x - n.p.x, m.p.z - n.p.z) < 3.2) c++;
+      });
+      return c;
+    }, "open");
+    const oc = [];
+    for (let i = 0; i < pool.length; i += Math.max(1, Math.floor(pool.length / 200))) oc.push(open(pool[i]));
+    oc.sort((a, b) => a - b);
+    const thr = Math.max(2, Math.floor((oc[oc.length >> 1] || 0) * 0.75));
+    const cells = new Set(pool.map((n) => Math.floor(n.p.x / 4) + "," + Math.floor(n.p.z / 4))).size, K = clamp(Math.round(cells / 10), 12, 72);
+    const out = [], dmin = new Float32Array(pool.length).fill(1e9), mx = (ca.x + cb.x) / 2, mz = (ca.z + cb.z) / 2;
+    let cur = pool.reduce((b, n, i) => Math.hypot(n.p.x - mx, n.p.z - mz) < Math.hypot(pool[b].p.x - mx, pool[b].p.z - mz) ? i : b, 0);
+    const eye = new THREE.Vector3(), to = new THREE.Vector3();
+    for (let guard = 0; out.length < K && guard < K * 4 && cur >= 0; guard++) {
+      const n = pool[cur];
+      dmin[cur] = -1;
+      if (open(n) >= thr && col.fits(n.p.x, n.p.y + 0.05, n.p.z, 0.42, H)) {
+        let yaw = Math.atan2(-(mx - n.p.x), -(mz - n.p.z)), best = -1;
+        eye.set(n.p.x, n.p.y + CFG.player.eye, n.p.z);
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4, dx = -Math.sin(a), dz = -Math.cos(a);
+          let len = 0;
+          for (const L of [3, 7, 13]) {
+            if (col.segmentClear(eye, to.set(eye.x + dx * L, eye.y, eye.z + dz * L))) len = L;
+            else break;
+          }
+          if (len > best + 0.5) {
+            best = len;
+            yaw = a;
+          }
+        }
+        const p = n.p.clone();
+        p.spawnYaw = yaw;
+        out.push({ p, er: 15.24, t: -9 });
+        for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0) {
+          const d = (pool[i].p.x - n.p.x) ** 2 + (pool[i].p.z - n.p.z) ** 2 + ((pool[i].p.y - n.p.y) * 4) ** 2;
+          if (d < dmin[i]) dmin[i] = d;
+        }
+      } else {
+        for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0 && pool[i].p.distanceToSquared(n.p) < 2.5) dmin[i] = -1;
+      }
+      cur = -1;
+      let bd = -1;
+      for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) {
+        bd = dmin[i];
+        cur = i;
+      }
+    }
+    return out.length >= 6 ? out : null;
+  }
+  // v68p the bots' roam points (TeamHQ): the reachable floor sampled evenly (farthest-point, ~1 per 6 walkable 4 m cells, 16–120),
+  // the map's own patrol waypoints included
+  makeRoamPoints() {
+    const nav = this.nav, A = this.spawns.alpha.pts;
+    if (!nav || !A.length) return [];
+    const s0 = nav.nearest(A[0], false);
+    if (!s0) return [];
+    const seen = new Uint8Array(nav.nodes.length), stack = [s0.id];
+    seen[s0.id] = 1;
+    while (stack.length) {
+      const id = stack.pop();
+      for (const e of nav.nodes[id].edges) if (!seen[e.to] && nav.nodes[e.to].ok) {
+        seen[e.to] = 1;
+        stack.push(e.to);
+      }
+    }
+    let pool = nav.valid.filter((n) => seen[n.id]);
+    if (pool.length > 24e3) {
+      const k = Math.ceil(pool.length / 24e3);
+      pool = pool.filter((_, i) => i % k === 0);
+    }
+    if (!pool.length) return [];
+    const cells = new Set(pool.map((n) => Math.floor(n.p.x / 4) + "," + Math.floor(n.p.z / 4))).size, K = clamp(Math.round(cells / 6), 16, 120);
+    const out = (this.patrol || []).map((p) => p.clone()), dmin = new Float32Array(pool.length).fill(1e9);
+    const mark = /* @__PURE__ */ __name((q) => {
+      for (let i = 0; i < pool.length; i++) {
+        const p = pool[i].p, d = (p.x - q.x) ** 2 + (p.z - q.z) ** 2 + ((p.y - q.y) * 4) ** 2;
+        if (d < dmin[i]) dmin[i] = d;
+      }
+    }, "mark");
+    for (const q of out) mark(q);
+    if (!out.length) {
+      out.push(pool[0].p.clone());
+      mark(pool[0].p);
+    }
+    while (out.length < K) {
+      let bi = -1, bd = 4;
+      for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) {
+        bd = dmin[i];
+        bi = i;
+      }
+      if (bi < 0) break;
+      out.push(pool[bi].p.clone());
+      mark(pool[bi].p);
+    }
+    return out;
+  }
+  _randomRespawn(team, who = null) {
+    const R = this.respawnPts;
+    if (!R || !R.length || !this.rules.respawns || this.phase !== "live") return null;
+    const now = this.time, FR2 = 20 * 20, HW = 8, members = this.combatants.filter((c) => c.team === team && !c.removed);
+    let mates = members.filter((c) => c.alive && c !== who);
+    const foes = this.combatants.filter((c) => c.alive && c.team !== team && !c.removed);
+    if (members.length > 4) mates = mates.filter((m) => {
+      let n = 0;
+      for (const o of mates) if (o !== m && o.motor.pos.distanceToSquared(m.motor.pos) < 30 * 30) n++;
+      return n < 4;
+    });
+    const ed = /* @__PURE__ */ new Map(), foeD2 = /* @__PURE__ */ __name((r) => {
+      let d = ed.get(r);
+      if (d === void 0) {
+        d = Infinity;
+        for (const f of foes) d = Math.min(d, f.motor.pos.distanceToSquared(r.p));
+        ed.set(r, d);
+      }
+      return d;
+    }, "foeD2");
+    const cands = [];
+    for (const m of mates) for (const r of R) {
+      if (now - r.t < 1.5) continue;
+      const dx = r.p.x - m.motor.pos.x, dz = r.p.z - m.motor.pos.z, dy = (r.p.y - m.motor.pos.y) * HW, fd2 = dx * dx + dz * dz + dy * dy;
+      if (fd2 >= FR2) continue;
+      const e2 = foeD2(r), er2 = r.er * r.er;
+      if (e2 - er2 <= 0) continue;
+      cands.push([fd2 / FR2 - (Math.min(e2, 1e6) / er2 - 1), r]);
+    }
+    cands.sort((a, b) => a[0] - b[0]);
+    const eye = TMP_V1, at = TMP_V2, free = /* @__PURE__ */ __name((r) => {
+      for (const c of this.combatants) if (c.alive && !c.removed && c.motor.pos.distanceToSquared(r.p) < 0.95 * 0.95) return false;
+      at.set(r.p.x, r.p.y + CFG.player.eye, r.p.z);
+      let n = 0;
+      for (const f of foes) {
+        if (f.motor.pos.distanceToSquared(r.p) > 2500) continue;
+        if (++n > 4) break;
+        if (this.collision.segmentClear(f.eyePos(eye), at)) return false;
+      }
+      return true;
+    }, "free");
+    let sel = null;
+    for (let i = 0; i < cands.length && i < 12 && !sel; i++) if (free(cands[i][1])) sel = cands[i][1];
+    if (!sel) {
+      const sh = R.slice();
+      for (let i = sh.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [sh[i], sh[j]] = [sh[j], sh[i]];
+      }
+      for (const r of sh) if (now - r.t >= 1.5 && foeD2(r) > r.er * r.er && free(r)) {
+        sel = r;
+        break;
+      }
+    }
+    if (!sel) {
+      for (const r of R) if (!sel || foeD2(r) > foeD2(sel)) sel = r;
+    }
+    if (!sel) return null;
+    sel.t = now;
+    return sel.p;
+  }
+  pickSpawn(team, taken = [], forward = true, who = null) {
+    if (forward) {
+      const r = this._randomRespawn(team, who);
+      if (r) return r;
+    }
     const fw = forward ? this._forwardZone(team) : null, S = fw || this.spawns[team];
     let best = S.pts[0], bestScore = -Infinity;
     for (const p of S.pts) {
@@ -29255,6 +29724,7 @@ var Match = class _Match {
     const head = part === "head" && def.kind !== "grenade", hud = this.app.hud, p = this.player;
     if (this.net && this.net.role === "host") this.net.onKill(victim, killer, def, head, dir, opts);
     victim.deaths++;
+    if (this.hq && this.hq[victim.team]) this.hq[victim.team].onDeath(victim, killer);
     this.rules.onDeath(victim);
     this.dropOnDeath(victim, dir);
     this._die(victim, killer, def, dir);
@@ -29760,7 +30230,7 @@ var Match = class _Match {
       if (!b.alive && live) {
         b.respawnT -= h;
         if (b.respawnT <= 0) {
-          const sp = this.pickSpawn(b.team);
+          const sp = this.pickSpawn(b.team, [], true, b);
           b.respawn(sp, sp.spawnYaw ?? this.spawns[b.team].yaw);
         }
       }
@@ -29770,7 +30240,7 @@ var Match = class _Match {
       if (!np.alive && live) {
         np.respawnT -= h;
         if (np.respawnT <= 0) {
-          const sp = this.pickSpawn(np.team);
+          const sp = this.pickSpawn(np.team, [], true, np);
           np.respawn(sp, sp.spawnYaw ?? this.spawns[np.team].yaw);
         }
       }
@@ -29780,7 +30250,7 @@ var Match = class _Match {
     } else if (respawns) {
       p.respawnT -= h;
       if (!client && p.respawnT <= 0 && this.phase === "live") {
-        const sp = this.pickSpawn(p.team);
+        const sp = this.pickSpawn(p.team, [], true, p);
         p.respawn(sp, sp.spawnYaw ?? this.spawns[p.team].yaw);
         this.app.hud.showDeath(false);
       }
@@ -29977,7 +30447,7 @@ var Match = class _Match {
 };
 
 // src/18_net.js
-var NET_VERSION = 33;
+var NET_VERSION = 34;
 var NET_PHASES = ["loading", "freeze", "live", "roundEnd", "over"];
 var NET_SNAP_HZ = 30;
 var NET_CMD_EVERY = 1;
@@ -30277,7 +30747,7 @@ var NetHost = class {
       m.humans.push(np2);
       m.combatants.push(np2);
       this.peers.set(from, np2);
-      const sp = m.pickSpawn(team);
+      const sp = m.pickSpawn(team, [], false);
       np2.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw);
       m.applyEnvIntensity();
       for (const [peer] of this.peers) if (peer !== from) this.t.send(peer, { k: "roster", add: this._info(np2) });
@@ -30294,7 +30764,7 @@ var NetHost = class {
       life: np.life,
       pos: v3arr(np.motor.pos),
       yaw: np.yaw,
-      cfg: { map: c.map, mode: c.mode, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts },
+      cfg: { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts },
       // v58: room options too (damage model, ff, pickup)
       roster: m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x)),
       phase: m.phase,
@@ -31408,16 +31878,18 @@ function chatSafe(m) {
   return { n: m.sys ? "" : safeName(m.n, "玩家"), c: m.c === "bravo" ? "bravo" : m.c === "alpha" ? "alpha" : null, t, tm: !!m.tm, sys: !!m.sys };
 }
 __name(chatSafe, "chatSafe");
+var validPw = /* @__PURE__ */ __name((p) => /^\d{4}$/.test(String(p ?? "")) ? String(p) : "", "validPw");
 var ROOM_ST = { room: "", ready: "已準備", armory: "備戰中", loading: "載入中", playing: "對戰中", ended: "結算中" };
 function roomCfgOut() {
   const L = Settings.data.lobby;
-  return { map: L.map, mode: L.mode, rule: L.rule, difficulty: L.difficulty, allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
+  return { map: L.map, mode: L.mode, pm: L.pm, rule: L.rule, difficulty: L.difficulty, allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
 }
 __name(roomCfgOut, "roomCfgOut");
 function roomCfgSafe(c) {
   c = c && typeof c === "object" ? c : {};
-  const rule = Object.prototype.hasOwnProperty.call(RULES, c.rule) ? c.rule : "tdm", R = RULES[rule], rc = c.ruleCfg && c.ruleCfg[rule] || {};
+  const pm = Object.prototype.hasOwnProperty.call(PLAY_MODES, c.pm) ? c.pm : "ai_tdm", rule = PLAY_MODES[pm].rule, R = RULES[rule], rc = c.ruleCfg && c.ruleCfg[rule] || {};
   return {
+    pm,
     map: clamp(c.map | 0, 0, MAPS.length - 1),
     mode: Object.prototype.hasOwnProperty.call(MODES, c.mode) ? c.mode : "general",
     rule,
@@ -31517,7 +31989,9 @@ var RoomHost = class extends RoomSession {
     super(app, opts.code || roomCode());
     this.role = "host";
     this.myId = "host";
-    this.pub = !!opts.pub;
+    this.pub = opts.pub !== false;
+    this.pw = validPw(opts.pw);
+    this.invited = /* @__PURE__ */ new Set();
     this.order = 1;
     this.migrate = !!opts.migrate;
     this.members = [{ id: "host", name: safeName(Settings.data.nick, "房主"), team: "alpha", host: true, st: "room", order: 0 }];
@@ -31565,7 +32039,7 @@ var RoomHost = class extends RoomSession {
       return;
     }
     if (d.k === "rteam") {
-      if (this.phase === "room" && (d.team === "alpha" || d.team === "bravo") && m.team !== d.team) {
+      if (this.phase === "room" && (d.team === "alpha" || d.team === "bravo") && m.team !== d.team && this.hasSlot(d.team)) {
         m.team = d.team;
         this._changed();
       }
@@ -31583,11 +32057,30 @@ var RoomHost = class extends RoomSession {
     }
     let m = this.members.find((x) => x.id === from);
     if (!m) {
+      if (this.pw && !(d.fid && this.invited.has(String(d.fid)))) {
+        const now = performance.now();
+        this.pwFail = (this.pwFail || []).filter((t) => now - t < 3e4);
+        if (this.pwFail.length >= 5) {
+          this.t.send(from, { k: "rreject", why: "密碼錯誤太多次，請 30 秒後再試", pw: 2 });
+          return;
+        }
+        if (String(d.pw || "") !== this.pw) {
+          if (d.pw) this.pwFail.push(now);
+          this.t.send(from, { k: "rreject", why: d.pw ? "密碼錯誤" : "這個房間已上鎖：請輸入 4 位數密碼", pw: d.pw ? 2 : 1 });
+          return;
+        }
+      }
       if (this.members.length >= ONLINE.maxPlayers) {
         this.t.send(from, { k: "rreject", why: `房間已滿（最多 ${ONLINE.maxPlayers} 人）` });
         return;
       }
-      const team = d.team === "alpha" || d.team === "bravo" ? d.team : this.humans("alpha").length < Math.max(2, Settings.data.lobby.allies) ? "alpha" : "bravo";
+      const L = Settings.data.lobby, pvp = !playMode(L).bots;
+      let team = d.team === "alpha" || d.team === "bravo" ? d.team : pvp ? this.humans("alpha").length <= this.humans("bravo").length ? "alpha" : "bravo" : this.humans("alpha").length < Math.max(2, L.allies) ? "alpha" : "bravo";
+      if (pvp && !this.hasSlot(team)) team = team === "alpha" ? "bravo" : "alpha";
+      if (pvp && !this.hasSlot(team)) {
+        this.t.send(from, { k: "rreject", why: `房間已滿（每隊 ${L.allies} 人）` });
+        return;
+      }
       m = { id: from, name: safeName(d.name, "朋友"), team, host: false, st: "room", order: this.order++ };
       this.members.push(m);
       this.app.roomToast(`${m.name} 進入了房間`);
@@ -31625,8 +32118,13 @@ var RoomHost = class extends RoomSession {
   sys(text, except = null) {
     this._deliver({ n: "", c: null, t: chatText(text), tm: false, sys: true }, except);
   }
+  // a free slot on that team? (AI modes: always — a person takes a bot's place)
+  hasSlot(team) {
+    const L = Settings.data.lobby;
+    return !!playMode(L).bots || this.humans(team).length < (team === "alpha" ? L.allies : L.enemies);
+  }
   _state() {
-    return { code: this.code, phase: this.phase, cfg: roomCfgOut(), mcfg: this.mcfg, members: this.members, pub: this.pub };
+    return { code: this.code, phase: this.phase, cfg: roomCfgOut(), mcfg: this.mcfg, members: this.members, pub: this.pub, lock: !!this.pw, pw: this.pw };
   }
   // something changed: tell the members (one message per burst of changes) and redraw the room
   _changed() {
@@ -31674,16 +32172,14 @@ var RoomHost = class extends RoomSession {
       this._changed();
     }
   }
-  setPublic(on) {
-    this.pub = !!on;
-    if (this.pub) this._announce();
-    else this.app.dir.withdraw().catch(() => {
-    });
+  setLock(pw) {
+    this.pw = validPw(pw);
     this._changed();
   }
+  // '' unlocks
   _announce() {
-    const L = Settings.data.lobby;
-    this.app.dir.announce({ code: this.code, host: this.members[0].name, map: MAPS[L.map].name, mode: RULES[L.rule].name, players: this.members.length, max: ONLINE.maxPlayers, phase: this.phase }).catch(() => {
+    const L = Settings.data.lobby, P = playMode(L);
+    this.app.dir.announce({ code: this.code, host: this.members[0].name, map: MAPS[L.map].name, mode: P.name, ai: !!P.bots, lock: !!this.pw, players: this.members.length, max: ONLINE.maxPlayers, phase: this.phase }).catch(() => {
     });
   }
   close() {
@@ -31711,6 +32207,8 @@ var RoomGuest = class extends RoomSession {
     this.role = "guest";
     this.team = opts.team || null;
     this.rejoin = !!opts.rejoin;
+    this.pw = validPw(opts.pw);
+    this.fid = opts.fid || null;
     this.entered = false;
     this.onStatus = null;
   }
@@ -31721,7 +32219,7 @@ var RoomGuest = class extends RoomSession {
     };
     t.onOpen = () => {
       this.online = true;
-      t.send("host", { k: "rhello", v: NET_VERSION, name: Settings.data.nick, team: this.team });
+      t.send("host", { k: "rhello", v: NET_VERSION, name: Settings.data.nick, team: this.team, pw: this.pw || void 0, fid: this.fid || void 0 });
       this.wT = setTimeout(() => {
         if (!this.entered) this._fail("房主沒有回應（對方可能是舊版本，請雙方都重新整理頁面）");
       }, 1e4);
@@ -31750,7 +32248,7 @@ var RoomGuest = class extends RoomSession {
       return;
     }
     if (d.k === "rreject") {
-      this._fail(String(d.why || "房主拒絕加入").slice(0, 40));
+      this._fail(String(d.why || "房主拒絕加入").slice(0, 40), d.pw === 1 || d.pw === 2 ? d.pw : 0);
       return;
     }
     if (!this.entered) return;
@@ -31772,6 +32270,9 @@ var RoomGuest = class extends RoomSession {
     this.code = parseCode(d.code) || this.code;
     this.phase = d.phase === "playing" ? "playing" : "room";
     this.pub = !!d.pub;
+    this.lock = !!d.lock;
+    if (d.lock) this.pw = validPw(d.pw) || this.pw;
+    else this.pw = "";
     this.cfg = roomCfgSafe(d.cfg);
     this.mcfg = d.mcfg ? roomCfgSafe(d.mcfg) : null;
     this.members = (Array.isArray(d.members) ? d.members : []).slice(0, 16).map((m) => ({
@@ -31817,13 +32318,13 @@ var RoomGuest = class extends RoomSession {
     clearTimeout(this.wT);
     this.app.onRoomHostLost(this);
   }
-  _fail(why) {
+  _fail(why, pw = 0) {
     if (this.closed) return;
     this.closed = true;
     this.dropLink();
     clearTimeout(this.wT);
     if (this.t) this.t.close(false);
-    this.app.onRoomFail(this, why);
+    this.app.onRoomFail(this, why, pw);
   }
   // who takes over when the host leaves: the member who joined first (every member decides the same from the same list)
   successor() {
@@ -32177,7 +32678,8 @@ var App = class {
       nick.value = S.nick;
     };
     nick.onkeydown = (e) => e.stopPropagation();
-    $("hubCreate").onclick = () => this.createRoom();
+    $("hubCreate").onclick = () => this.openModeSelect();
+    this.buildModeSelect();
     $("hubJoinOpen").onclick = () => {
       this.audio.init();
       this.audio.uiClick();
@@ -32234,12 +32736,15 @@ var App = class {
       return;
     }
     if (!list.length) {
-      el.innerHTML = '<div class="empty"><b>目前沒有公開的房間</b>朋友的房間預設不公開：請他按房間裡的「＋ 邀請朋友」，把連結或 6 位數代碼傳給你。</div>';
+      el.innerHTML = '<div class="empty"><b>目前沒有房間</b>按「建立房間」開一間：房間會出現在這裡，大家都看得到。不想讓陌生人進來，就在房間裡設 4 位數密碼上鎖。</div>';
       return;
     }
-    el.innerHTML = '<div class="rhead"><span>房間代碼</span><span>房主</span><span>地圖 · 賽制</span><span>人數</span><span>狀態</span><span></span></div>' + list.map(([code, r]) => `<div class="room"><b>${fmtCode(code)}</b><span>${esc(safeName(r.host, "房主"))} 的房間</span><span>${esc(String(r.map).slice(0, 12))} · ${esc(String(r.mode).slice(0, 8))}</span><span>${r.players | 0} / ${r.max | 0}</span><span class="ph${r.phase === "playing" ? " on" : ""}">${r.phase === "playing" ? "對戰中" : "等待中"}</span><button class="btn ghost" data-code="${code}">加入</button></div>`).join("");
+    el.innerHTML = '<div class="rhead"><span>房間代碼</span><span>房主</span><span>模式 · 地圖</span><span>人數</span><span>狀態</span><span></span></div>' + list.map(([code, r]) => `<div class="room"><b>${r.lock ? '<i class="lock" title="已上鎖：需要密碼">🔒</i>' : ""}${fmtCode(code)}</b><span>${esc(safeName(r.host, "房主"))} 的房間</span><span>${esc(String(r.mode).slice(0, 8))}${r.ai ? '<i class="ai">AI</i>' : ""} · ${esc(String(r.map).slice(0, 12))}</span><span>${r.players | 0} / ${r.max | 0}</span><span class="ph${r.phase === "playing" ? " on" : ""}">${r.phase === "playing" ? "對戰中" : "等待中"}</span><button class="btn ghost" data-code="${code}" data-lock="${r.lock ? 1 : ""}">加入</button></div>`).join("");
     el.querySelectorAll("button[data-code]").forEach((b) => {
-      b.onclick = () => this.joinRoom(b.dataset.code);
+      b.onclick = () => {
+        if (b.dataset.lock) this.askPassword(b.dataset.code);
+        else this.joinRoom(b.dataset.code);
+      };
     });
   }
   showHub(msg = "") {
@@ -32304,13 +32809,145 @@ var App = class {
       done(fallback());
     }
   }
+  /* ------------------------------ v68p 選擇模式 (SF2's create-room screen) ------------------------------ */
+  // tabs 經典 / 休閒 / AI / 所有 (SF2 CustomModeListTitle), the tab's modes, the picked one's maps and an optional 4-digit password;
+  // 建立房間 (F2, or a double click on a mode) opens the room in that mode on one of its maps
+  buildModeSelect() {
+    const $ = this.$, close = /* @__PURE__ */ __name(() => {
+      $("hubModeModal").classList.remove("on");
+    }, "close");
+    $("hmClose").onclick = () => {
+      this.audio.uiClick();
+      close();
+    };
+    $("hubModeModal").onclick = (e) => {
+      if (e.target === $("hubModeModal")) close();
+    };
+    $("hmCreate").onclick = () => this.createFromModeSelect();
+    const pw = $("hmPw");
+    pw.oninput = () => {
+      pw.value = pw.value.replace(/\D/g, "").slice(0, 4);
+    };
+    pw.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" || e.key === "F2") {
+        e.preventDefault();
+        this.createFromModeSelect();
+      } else if (e.key === "Escape") close();
+    };
+    addEventListener("keydown", (e) => {
+      if (!$("hubModeModal").classList.contains("on")) return;
+      if (e.code === "F2") {
+        e.preventDefault();
+        this.createFromModeSelect();
+      } else if (e.code === "Escape") close();
+    });
+    const hp = $("hpIn"), go = /* @__PURE__ */ __name(() => {
+      const v = validPw(hp.value);
+      if (!v) {
+        $("hpMsg").textContent = "密碼是 4 位數字";
+        return;
+      }
+      $("hubPwModal").classList.remove("on");
+      this.joinRoom(this.pwCode, v);
+    }, "go");
+    hp.oninput = () => {
+      hp.value = hp.value.replace(/\D/g, "").slice(0, 4);
+      $("hpMsg").textContent = "";
+    };
+    hp.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") go();
+      else if (e.key === "Escape") $("hubPwModal").classList.remove("on");
+    };
+    $("hpGo").onclick = go;
+    $("hpClose").onclick = () => $("hubPwModal").classList.remove("on");
+    $("hubPwModal").onclick = (e) => {
+      if (e.target === $("hubPwModal")) $("hubPwModal").classList.remove("on");
+    };
+  }
+  openModeSelect() {
+    if (this.state !== "hub") return;
+    this.audio.init();
+    this.audio.uiClick();
+    const L = Settings.data.lobby;
+    this.hmPick = PLAY_MODES[L.pm] ? L.pm : "ai_tdm";
+    this.hmTab = this.hmTab || PLAY_MODES[this.hmPick].tab;
+    this.$("hmPw").value = "";
+    this.renderModeSelect();
+    this.$("hubModeModal").classList.add("on");
+  }
+  renderModeSelect() {
+    const $ = this.$, tab = this.hmTab, list = Object.entries(PLAY_MODES).filter(([, m]) => tab === "all" || m.tab === tab);
+    if (!list.some(([k]) => k === this.hmPick) && list.length) this.hmPick = list[0][0];
+    $("hmTabs").innerHTML = MODE_TABS.map((t) => `<button data-t="${t.id}" class="${t.id === tab ? "on" : ""}">${t.name}<small>${t.en}</small></button>`).join("");
+    $("hmTabs").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        this.audio.uiClick();
+        this.hmTab = b.dataset.t;
+        this.renderModeSelect();
+      };
+    });
+    $("hmList").innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? "on" : ""}"><b>${m.name}</b><small>${m.en}</small><em class="${m.bots ? "ai" : ""}">${m.bots ? "AI 機器人" : "真人對戰"}</em></button>`).join("");
+    $("hmList").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        this.audio.uiClick();
+        this.hmPick = b.dataset.k;
+        this.renderModeSelect();
+      };
+      b.ondblclick = () => {
+        this.hmPick = b.dataset.k;
+        this.createFromModeSelect();
+      };
+    });
+    const M = PLAY_MODES[this.hmPick], maps = modeMaps(this.hmPick, MAPS);
+    $("hmName").textContent = M.name;
+    $("hmEn").textContent = M.en + (M.sf2 ? " · SF2 " + M.sf2 : "");
+    $("hmDesc").textContent = M.desc + (M.bots ? "" : "。這個模式沒有 AI：需要朋友（或房間列表上的玩家）加入對面的隊伍。");
+    $("hmMaps").innerHTML = `<b>可玩地圖 ${maps.length} 張</b>${maps.map((i) => esc(MAPS[i].name)).join("、")}`;
+  }
+  createFromModeSelect() {
+    const $ = this.$;
+    if (!$("hubModeModal").classList.contains("on")) return;
+    const pw = $("hmPw").value;
+    if (pw && !validPw(pw)) {
+      $("hmPw").focus();
+      this.roomToast("房間密碼要剛好 4 位數字（或留空不上鎖）");
+      return;
+    }
+    $("hubModeModal").classList.remove("on");
+    this.setPlayMode(this.hmPick);
+    this.createRoom(validPw(pw));
+  }
+  // the room's mode: its rule, and a map it plays on (the current one if it can)
+  setPlayMode(pm) {
+    const L = Settings.data.lobby, M = PLAY_MODES[pm];
+    if (!M) return;
+    L.pm = pm;
+    L.rule = M.rule;
+    if (!L.ruleCfg[L.rule]) L.ruleCfg[L.rule] = Object.assign({}, RULES[L.rule].def);
+    const ok = modeMaps(pm, MAPS);
+    if (!ok.includes(L.map)) L.map = ok[0] ?? 0;
+    Settings.save();
+  }
+  askPassword(code, msg = "") {
+    const $ = this.$;
+    code = parseCode(code);
+    if (!code) return;
+    this.pwCode = code;
+    $("hpTxt").textContent = `房間 ${fmtCode(code)} 已上鎖，請輸入房主設定的 4 位數密碼。`;
+    $("hpMsg").textContent = msg;
+    $("hpIn").value = "";
+    $("hubPwModal").classList.add("on");
+    setTimeout(() => $("hpIn").focus(), 60);
+  }
   /* ------------------------------ v27 rooms ------------------------------ */
-  createRoom() {
+  createRoom(pw = "") {
     if (this.state !== "hub") return;
     this.audio.init();
     this.audio.uiClick();
     this.closeRoom();
-    const r = this.room = new RoomHost(this);
+    const r = this.room = new RoomHost(this, { pw });
     r.ready.then(() => {
       if (this.room === r) {
         this.onRoomChange(r);
@@ -32325,7 +32962,7 @@ var App = class {
     this.bgTick.set(true);
     this.enterRoomScreen();
   }
-  joinRoom(raw) {
+  joinRoom(raw, pw = "") {
     const $ = this.$, code = parseCode(raw);
     if (!code) {
       $("hubMsg").textContent = "房間代碼是 6 位數字";
@@ -32335,7 +32972,7 @@ var App = class {
     this.audio.init();
     this.audio.uiClick();
     this.closeRoom();
-    const r = this.room = new RoomGuest(this, code);
+    const r = this.room = new RoomGuest(this, code, { pw, fid: this.friends && this.friends.me ? this.friends.me.id : null });
     for (const id of ["hub", "lobby", "warehouse"]) $(id).classList.remove("on");
     const ld = $("loader");
     ld.classList.add("on");
@@ -32397,10 +33034,15 @@ var App = class {
     if (r && this.room !== r) return;
     if (this.state === "lobby" || this.state === "countdown") this.refreshLobby();
   }
-  onRoomFail(r, why) {
+  onRoomFail(r, why, pw = 0) {
     if (this.room !== r) return;
     this.room = null;
     this.bgTick.set(false);
+    if (pw && ["joining", "lobby", "countdown", "hub"].includes(this.state)) {
+      this.showHub();
+      this.askPassword(r.code, pw === 2 ? why : "");
+      return;
+    }
     if (["joining", "lobby", "countdown", "hub"].includes(this.state)) {
       this.showHub(why);
       this.$("hubCode").value = fmtCode(r.code);
@@ -32414,11 +33056,11 @@ var App = class {
     if (next && next.id === old.myId) {
       const c = old.cfg, L = Settings.data.lobby;
       if (c) {
-        Object.assign(L, { map: c.map, mode: c.mode, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies });
+        Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies });
         L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]);
         Settings.save();
       }
-      const r = this.room = new RoomHost(this, { code: old.code, migrate: true, pub: old.pub });
+      const r = this.room = new RoomHost(this, { code: old.code, migrate: true, pw: old.pw });
       r.chat = old.chat;
       this.roomToast("房主離開了 · 你成為新的房主");
       r.ready.then(() => {
@@ -32435,7 +33077,7 @@ var App = class {
     this.onRoomChange(this.room);
   }
   _rejoinRoom(old, msg) {
-    const r = this.room = new RoomGuest(this, old.code, { team: old.team, rejoin: true });
+    const r = this.room = new RoomGuest(this, old.code, { team: old.team, rejoin: true, pw: old.pw, fid: old.fid });
     r.members = old.members.filter((m) => !m.host);
     r.myId = old.myId;
     r.cfg = old.cfg;
@@ -32469,7 +33111,7 @@ var App = class {
       this.state = "countdown";
       this.countGuest = true;
       this.countT = 3;
-      $("lbCountMap").textContent = `${(MAPS[L.map] || MAPS[0]).name} · ${MODES[L.mode].name} · ${RULES[L.rule].name}`;
+      $("lbCountMap").textContent = `${(MAPS[L.map] || MAPS[0]).name} · ${playMode(L).name} · ${MODES[L.mode].name}`;
       $("lbCount").classList.add("on");
       this._showCount(3);
       this.renderRoomBar();
@@ -32754,6 +33396,7 @@ var App = class {
       if (act === "inv") {
         if (!r || !r.online || !f) return;
         btn.disabled = true;
+        if (r.role === "host" && r.invited) r.invited.add(String(id));
         const res = await F.invite(id, r.code);
         if (res.ok) {
           this.frInvited.set(id, performance.now());
@@ -33013,9 +33656,53 @@ var App = class {
       if (this.room) this.copyText(this.room.code, (ok) => msg(ok ? "✓ 房間代碼已複製：朋友在大廳按「加入房間」輸入這 6 個數字" : "無法自動複製：請直接把這 6 個數字告訴朋友"));
     };
     $("lbInvLinkTxt").onfocus = () => $("lbInvLinkTxt").select();
-    $("lbPub").onchange = () => {
-      if (this.room && this.room.role === "host") this.room.setPublic($("lbPub").checked);
+    const lk = /* @__PURE__ */ __name((on) => {
+      const p = $("lbLockPop");
+      p.classList.toggle("on", on ?? !p.classList.contains("on"));
+      $("lbPwMsg").textContent = "";
+      if (p.classList.contains("on")) {
+        $("lbPwIn").value = this.room && this.room.pw || "";
+        setTimeout(() => $("lbPwIn").focus(), 60);
+      }
+    }, "lk");
+    this.lockPop = lk;
+    $("lbLock").onclick = (e) => {
+      e.stopPropagation();
+      if (!this.room || this.room.role !== "host") return;
+      this.audio.init();
+      this.audio.uiClick();
+      this.invite(false);
+      lk();
     };
+    $("lbLockPop").onclick = (e) => e.stopPropagation();
+    document.addEventListener("click", () => {
+      if ($("lbLockPop").classList.contains("on")) lk(false);
+    });
+    const pwIn = $("lbPwIn");
+    pwIn.oninput = () => {
+      pwIn.value = pwIn.value.replace(/\D/g, "").slice(0, 4);
+      $("lbPwMsg").textContent = "";
+    };
+    const setPw = /* @__PURE__ */ __name((v) => {
+      const r = this.room;
+      if (!r || r.role !== "host") return;
+      if (v && !validPw(v)) {
+        $("lbPwMsg").textContent = "密碼要剛好 4 位數字";
+        return;
+      }
+      r.setLock(v);
+      this.audio.uiClick();
+      lk(false);
+      this.roomToast(v ? `房間已上鎖 · 密碼 ${v}` : "房間已解除上鎖：任何人都能從大廳加入");
+      this.renderRoomBar();
+    }, "setPw");
+    pwIn.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") setPw(pwIn.value);
+      else if (e.key === "Escape") lk(false);
+    };
+    $("lbPwSet").onclick = () => setPw(pwIn.value);
+    $("lbPwOff").onclick = () => setPw("");
     $("lbLeave").onclick = () => this.leaveRoom();
     $("lbJoinA").onclick = () => {
       if (this.isGuest()) {
@@ -33073,13 +33760,18 @@ var App = class {
       this.warm(L.map);
     }
     $("lbMapName").textContent = `${def.name} · ${def.en}`;
-    [...$("lbMaps").children].forEach((b, i) => b.classList.toggle("on", i === L.map));
+    const PM = playMode(L), okMaps = modeMaps(L.pm, MAPS);
+    [...$("lbMaps").children].forEach((b, i) => {
+      b.classList.toggle("on", i === L.map);
+      b.style.display = okMaps.includes(i) ? "" : "none";
+    });
+    $("lobby").classList.toggle("pvp", !PM.bots);
     const mark = /* @__PURE__ */ __name((id, val) => [...$(id).children].forEach((b) => b.classList.toggle("on", String(b.dataset.v) === String(val))), "mark");
     mark("lbLoadout", L.loadout);
     const rc = L.ruleCfg[L.rule] || (L.ruleCfg[L.rule] = Object.assign({}, R.def)), roundsLike = R.timeUnit === "sec";
     if (!R.targets.includes(rc.target)) rc.target = R.def.target;
     rc.time = R.def.time;
-    $("lbTitle").textContent = `${R.name} - ${def.name}`;
+    $("lbTitle").textContent = `${PM.name} - ${def.name}`;
     const opts = L.opts || (L.opts = { pickup: true, killcam: true, ff: false });
     $("optPickup").checked = opts.pickup !== false;
     $("optKillcam").checked = opts.killcam !== false;
@@ -33115,18 +33807,19 @@ var App = class {
         this.refreshLobby();
       }
     }, L.mode);
-    this._dd("ddRule", "模式", R.name, Object.entries(RULES).map(([k, r2]) => [k, r2.name]), (v) => {
+    this._dd("ddRule", "模式", PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, `${m.name}${m.bots ? " · AI" : ""}`]), (v) => {
       if (!host()) return;
-      L.rule = v;
-      if (!L.ruleCfg[v]) L.ruleCfg[v] = Object.assign({}, RULES[v].def);
+      this.setPlayMode(v);
       this.refreshLobby();
-    }, L.rule);
-    this._dd("ddDiff", "難易度", DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => {
+      this.warm(Settings.data.lobby.map);
+    }, L.pm);
+    if (PM.bots) this._dd("ddDiff", "AI 難易度", DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => {
       if (host()) {
         L.difficulty = +v;
         this.refreshLobby();
       }
     }, L.difficulty);
+    else this._dd("ddDiff", "AI", "無 AI（真人對戰）", null, () => this.roomToast("這個模式沒有 AI 機器人：要和 AI 打，建立房間時選「AI 模式 → 虛擬對戰」"));
     $("lbAllies").textContent = L.allies;
     $("lbEnemies").textContent = L.enemies;
     this._dd("ddOpts", "進階", "設置", null, () => {
@@ -33233,7 +33926,7 @@ var App = class {
   renderTeams(L) {
     const $ = this.$, r = this.room, myId = r ? r.myId : "me";
     const members = r ? r.members : [{ id: "me", name: Settings.data.nick || "YOU", team: "alpha", host: true, st: "room", order: 0 }];
-    const canSwitch = !!r && r.role === "guest" && r.entered && r.phase === "room";
+    const canSwitch = !!r && r.role === "guest" && r.entered && r.phase === "room", pvp = !playMode(L).bots;
     for (const [team, list, size, lbl, sw] of [["alpha", "lbListA", L.allies, "lbAllyLbl", "lbJoinA"], ["bravo", "lbListB", L.enemies, "lbEnemyLbl", "lbJoinB"]]) {
       const hs = members.filter((m) => m.team === team).sort((a, b) => a.order - b.order), n = Math.max(size, hs.length), ol = $(list), names = BOT_NAMES[team];
       ol.innerHTML = "";
@@ -33243,15 +33936,19 @@ var App = class {
           const me = h.id === myId;
           li.className = "human" + (me ? " you" : "");
           li.innerHTML = `<span class="n">${i + 1}</span><span class="rank">${h.host ? STAR_BADGE : "P"}</span><span class="nm">${esc(h.name)}</span>${h.host || !ROOM_ST[h.st] ? "" : `<span class="st ${h.st}">${ROOM_ST[h.st]}</span>`}`;
-        } else if (i < n) {
+        } else if (i < n && !pvp) {
           li.className = "bot";
           li.innerHTML = `<span class="n">${i + 1}</span><span class="rank">AI</span><span class="nm">${names[(i - hs.length) % names.length]}</span>`;
+        } else if (i < n) {
+          li.className = "empty open";
+          li.innerHTML = `<span class="n">${i + 1}</span><span class="nm">空位</span>`;
         } else {
           li.className = "empty";
           li.innerHTML = `<span class="n">${i + 1}</span>`;
         }
         ol.appendChild(li);
       }
+      $(lbl).textContent = pvp ? `${hs.length} / ${size} 人` : "";
       $(sw).style.display = canSwitch && r.team !== team ? "" : "none";
     }
   }
@@ -33271,8 +33968,11 @@ var App = class {
     $("lbInvite").disabled = !(r && r.online && code);
     $("lbInvCode").textContent = code;
     $("lbInvLinkTxt").value = r ? inviteLink(r.code) : "";
-    $("lbPub").checked = !!(r && r.pub);
-    $("lbPubRow").style.display = r && r.role === "host" ? "" : "none";
+    const locked = !!(r && r.pw) || !!(r && r.lock), lb = $("lbLock");
+    lb.textContent = locked ? "🔒 已上鎖" : "🔓 公開";
+    lb.classList.toggle("on", locked);
+    lb.style.display = r && (r.role === "host" || locked) ? "" : "none";
+    lb.title = r && r.role === "host" ? locked ? `密碼 ${r.pw} · 點這裡更改或解除` : "房間顯示在大廳的房間列表 · 點這裡設定 4 位數密碼上鎖" : "這個房間已上鎖";
     const sb = $("lbStart");
     let txt = "開始 (F5)", off = false, msg = "";
     if (guest) {
@@ -33312,7 +34012,7 @@ var App = class {
     this.state = "countdown";
     this.countT = 3;
     const def = MAPS[Settings.data.lobby.map];
-    this.$("lbCountMap").textContent = `${def.name} · ${MODES[Settings.data.lobby.mode].name} · ${RULES[Settings.data.lobby.rule].name}`;
+    this.$("lbCountMap").textContent = `${def.name} · ${playMode(Settings.data.lobby).name} · ${MODES[Settings.data.lobby.mode].name}`;
     this.$("lbCount").classList.add("on");
     this._showCount(3);
   }
@@ -33352,7 +34052,7 @@ var App = class {
     ld.classList.add("on");
     ld.classList.remove("shot");
     $("ldTitle").firstChild.textContent = def.en;
-    $("ldSub").textContent = `${def.name} · ${MODES[L.mode].name} · ${RULES[L.rule].name} · ${L.allies} vs ${L.enemies}${L.rule === "relic" ? " · 藍隊進攻 / 紅隊防守" : ""}`;
+    $("ldSub").textContent = `${def.name} · ${playMode(L).name} · ${MODES[L.mode].name} · ${L.allies} vs ${L.enemies}${L.rule === "relic" ? " · 藍隊進攻 / 紅隊防守" : ""}`;
     $("ldTip").textContent = "提示：" + pick(TIPS);
     $("ldSlogan").textContent = def.slogan;
     drawMapPreview($("ldMap"), def, this.dry[L.map]);
@@ -33587,6 +34287,14 @@ var App = class {
         }
         if (this.$("lbInvPop").classList.contains("on")) {
           this.invite(false);
+          return;
+        }
+        if (this.$("lbLockPop").classList.contains("on")) {
+          this.lockPop(false);
+          return;
+        }
+        if (this.$("hubPwModal").classList.contains("on")) {
+          this.$("hubPwModal").classList.remove("on");
           return;
         }
         if (this.$("friends").classList.contains("on")) {

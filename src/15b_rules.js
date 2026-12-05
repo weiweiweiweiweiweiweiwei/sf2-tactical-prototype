@@ -55,6 +55,7 @@ class RoundsRule extends Rule {
   get roundBased() { return true; }
   check() {
     const m = this.m, a = m.aliveCount('alpha'), b = m.aliveCount('bravo');
+    if (!m.combatants.some((c) => c.team === 'alpha' && !c.removed) || !m.combatants.some((c) => c.team === 'bravo' && !c.removed)) return; // v68p a people-only room with one team empty: nobody to beat — the round waits (walk the map, wait for friends)
     if (a === 0 || b === 0) m.endRound(a === 0 && b === 0 ? null : a === 0 ? 'bravo' : 'alpha', a === 0 && b === 0 ? '雙方同歸於盡' : '全員殲滅');
   }
   timeUp() {

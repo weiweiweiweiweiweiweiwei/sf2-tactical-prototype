@@ -2,6 +2,9 @@
 // hub → create room → friend joins by code → team switch / settings sync → both start together → back to the room
 // → second match → host leaves mid-match → drop-in → host leaves the room (friend takes it over) → the room goes public
 // → old host rejoins it from the hub's list
+// v68p: 建立房間 opens the mode select (SF2's create-room screen) first; every room is listed; the new host switches to a people-only
+// mode (團隊死鬥: no bots, empty slots), locks the room with 1234 → listed with 🔒, a wrong password is refused, the right one lets
+// the old host in on the smaller team; a match there has no bots; unlock
 // node tools/_room.mjs [shots]   (shots → screenshots in tools/out/room_*.png)
 import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 const ROOT = process.cwd(), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript' }, SHOTS = process.argv[2] === 'shots';
@@ -24,8 +27,17 @@ for (const [p, nick] of [[H, 'Wei'], [C, 'Ming']]) {
 ok(await H.evaluate(() => app.state === 'hub' && document.getElementById('hub').classList.contains('on')), 'starts in the hub (大廳)');
 await shot(H, 'hub');
 
-// 1. create a room: it has a 6-digit code before any match
+// 1. create a room: 建立房間 → the mode select (4 tabs, AI 模式 → 虛擬對戰) → 建立房間; it has a 6-digit code before any match
 await H.click('#hubCreate');
+ok(await wait(H, () => document.getElementById('hubModeModal').classList.contains('on'), null, 5000), 'create opens the mode select (選擇模式)');
+ok(await H.evaluate(() => document.querySelectorAll('#hmTabs button').length === 4 && [...document.querySelectorAll('#hmTabs button')].map((b) => b.textContent).join().includes('AI')), 'mode select: 經典 / 休閒 / AI / 所有 tabs');
+await H.evaluate(() => { [...document.querySelectorAll('#hmTabs button')].find((b) => b.dataset.t === 'classic').click(); }); await sleep(200);
+ok(await H.evaluate(() => [...document.querySelectorAll('#hmList button')].every((b) => !b.querySelector('em.ai'))), 'classic tab: people-only modes (no AI)');
+await H.evaluate(() => { [...document.querySelectorAll('#hmTabs button')].find((b) => b.dataset.t === 'ai').click(); }); await sleep(200);
+await H.evaluate(() => { document.querySelector('#hmList button[data-k="ai_tdm"]').click(); }); await sleep(200);
+ok(await H.evaluate(() => document.getElementById('hmName').textContent === '虛擬對戰' && /可玩地圖 \d+ 張/.test(document.getElementById('hmMaps').textContent)), 'AI tab: 虛擬對戰 picked, its maps listed');
+await shot(H, 'mode_select');
+await H.click('#hmCreate');
 const created = await wait(H, () => app.room && app.room.online, null, 20000);
 const code = await H.evaluate(() => app.room.code);
 ok(created && /^\d{6}$/.test(code), 'room created with a 6-digit code', code);
@@ -79,6 +91,7 @@ ok(both, 'match 1: both in the match', `${Date.now() - t1} ms after the countdow
 await sleep(1500);
 const m1 = { h: await H.evaluate(() => ({ humans: app.match.humans.map((x) => x.name + '/' + x.team), bots: app.match.bots.length })), c: await C.evaluate(() => ({ team: app.match.player.team, ghosts: app.match.net.ghosts.size })) };
 ok(m1.h.humans.length === 1 && m1.c.team === 'bravo', 'host runs the friend (bravo) in the match', JSON.stringify(m1));
+ok(m1.h.bots > 0, '虛擬對戰 has AI bots', String(m1.h.bots));
 await shot(C, 'guest_match');
 
 // 5. match ends → both back in the same room
@@ -119,14 +132,34 @@ const c3 = await st(C);
 ok(took && c3.code === code, 'friend became the host of the same room', JSON.stringify(c3));
 await shot(C, 'guest_took_over');
 
-// 9. the old host joins the same code again (now as a guest)
-await C.click('#lbInvite'); await C.click('#lbPub'); await C.mouse.click(300, 600); // the new host makes the room public
+// 9. v68p every room is listed without making it public; the new host switches to 團隊死鬥 (people only) and locks it with 1234
 const listed = await wait(H, (code) => !!document.querySelector(`#hubRooms button[data-code="${code}"]`), code, 20000);
-ok(listed, 'public room shows in the hub list');
-await shot(H, 'hub_public');
-if (listed) await H.click(`#hubRooms button[data-code="${code}"]`); else { await H.click('#hubJoinOpen'); await H.fill('#hubCode', code); await H.click('#hubJoinGo'); }
-ok(await wait(H, () => app.state === 'lobby' && app.room && app.room.entered && app.room.role === 'guest', null, 30000), 'old host rejoins the room as a guest (from the list)');
-await sleep(600); ok((await st(C)).members.length === 2, 'new host sees 2 members', JSON.stringify((await st(C)).members));
+ok(listed, 'the room shows in the hub list (public by default)');
+await C.evaluate(() => document.querySelector('#ddRule .ddl button[data-v="tdm"]').click()); await sleep(500);
+ok(await C.evaluate(() => app.roomCfg().pm === 'tdm' && document.getElementById('lobby').classList.contains('pvp') && document.querySelectorAll('#lbListA li.empty, #lbListB li.empty').length > 0), 'host switched to 團隊死鬥: no bots, empty slots (空位)');
+await C.click('#lbLock'); await sleep(200); await C.fill('#lbPwIn', '1234'); await C.click('#lbPwSet'); await sleep(300);
+ok(await C.evaluate(() => app.room.pw === '1234' && document.getElementById('lbLock').textContent.includes('已上鎖')), 'host locked the room (🔒 已上鎖)');
+const lockedRow = await wait(H, (code) => { const b = document.querySelector(`#hubRooms button[data-code="${code}"]`); const row = b && b.closest('.room'); return !!(row && row.querySelector('.lock') && !row.querySelector('i.ai')); }, code, 20000);
+ok(lockedRow, 'locked room still listed, with 🔒 and no AI tag');
+await shot(H, 'hub_locked');
+await H.click(`#hubRooms button[data-code="${code}"]`);
+ok(await wait(H, () => document.getElementById('hubPwModal').classList.contains('on'), null, 5000), 'joining a locked room asks for the password');
+await H.fill('#hpIn', '0000'); await H.click('#hpGo');
+ok(await wait(H, () => document.getElementById('hubPwModal').classList.contains('on') && document.getElementById('hpMsg').textContent.includes('密碼'), null, 30000), 'wrong password refused', await H.evaluate(() => document.getElementById('hpMsg').textContent));
+await shot(H, 'hub_pw_wrong');
+await H.fill('#hpIn', '1234'); await H.click('#hpGo');
+ok(await wait(H, () => app.state === 'lobby' && app.room && app.room.entered && app.room.role === 'guest', null, 30000), 'right password: the old host rejoins as a guest');
+await sleep(600); const c4 = await st(C); ok(c4.members.length === 2, 'new host sees 2 members', JSON.stringify(c4.members));
+const tms = c4.members.map((m) => m.split('/')[1]); ok(tms[0] !== tms[1], 'people-only room: the joiner goes to the smaller team', JSON.stringify(c4.members));
+
+// 10. a 團隊死鬥 match: people only
+await H.click('#lbStart'); await sleep(700); await C.click('#lbStart');
+const pvp = (await wait(C, () => app.state === 'playing' && app.match && app.match.humans.length === 1, null, 60000)) && (await wait(H, () => app.state === 'playing' && app.match && app.match.net && app.match.net.ready, null, 60000));
+ok(pvp && (await C.evaluate(() => app.match.bots.length)) === 0, '團隊死鬥 match: no bots, 2 people');
+await C.evaluate(() => app.returnToLobby()); await wait(H, () => app.state === 'ended', null, 8000); await H.click('#endBack');
+await wait(C, () => app.state === 'lobby', null, 10000); await sleep(500);
+await C.click('#lbLock'); await sleep(200); await C.click('#lbPwOff'); await sleep(300);
+ok(await C.evaluate(() => !app.room.pw && document.getElementById('lbLock').textContent.includes('公開')), 'host unlocked the room (🔓 公開)');
 
 if (errs.length) console.log('ERRORS', errs.slice(0, 10));
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
