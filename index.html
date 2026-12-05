@@ -4902,10 +4902,6 @@ function setGpuIntegrated(v) {
   GPU_IGPU = !!v;
 }
 __name(setGpuIntegrated, "setGpuIntegrated");
-function gpuIntegrated() {
-  return GPU_IGPU;
-}
-__name(gpuIntegrated, "gpuIntegrated");
 function activeQuality() {
   const q = Settings.data.quality;
   return q === "auto" ? AUTO_Q || "high" : QUALITY[q] ? q : "high";
@@ -17520,7 +17516,7 @@ function apexTriMap(def) {
         b.phys.addStaticBox(lo, hi);
       }
       gltf.scene.updateMatrixWorld(true);
-      const batches = /* @__PURE__ */ new Map(), igpu = gpuIntegrated(), worldMats = /* @__PURE__ */ new Map(), scale = Math.PI * 1, sunLm = manifest.lightmaps.inner.max * 0.8;
+      const batches = /* @__PURE__ */ new Map(), worldMats = /* @__PURE__ */ new Map(), scale = Math.PI * 1, sunLm = manifest.lightmaps.inner.max * 0.8;
       const meshes = [], wents = [];
       let objects = 0;
       const front = /* @__PURE__ */ new Map(), zfix = this._tri.zfix || /* @__PURE__ */ new Set();
@@ -17565,7 +17561,7 @@ function apexTriMap(def) {
         if (zfix.size && (zfix.has(o.name) || zfix.has(o.parent?.name))) o.material = Array.isArray(o.material) ? o.material.map(fronted) : fronted(o.material);
         const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
         if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
-        const C = igpu && o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < APEX_SMALL ? APEX_CELL_SMALL : APEX_CELL;
+        const C = o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() < APEX_SMALL ? APEX_CELL_SMALL : APEX_CELL;
         const key = o.geometry.uuid + ":" + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join(",") : o.material.uuid) + ":" + Math.floor(p.x / C) + "," + Math.floor(p.z / C);
         if (!batches.has(key)) batches.set(key, { geo: o.geometry, mat: o.material, matrices: [], light: [] });
         batches.get(key).matrices.push(o.matrixWorld.clone());
