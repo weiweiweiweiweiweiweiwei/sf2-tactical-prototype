@@ -185,22 +185,19 @@ class Match {
     this.envK = hdr ? def.envIntensity : Math.max(0.6, def.envIntensity);
   }
 
-  // Scale image-based lighting on every material (world, soldiers, viewmodel) so HDRI skies with a baked sun do not double-light the scene.
+  // Point every material (world, soldiers, viewmodel) lit by the scene's IBL at it as its OWN envMap — re-pointed, or cleared when a preset
+  // drops the IBL, on every call (v62q, three r170: a material lit by scene.environment has its envMapIntensity replaced by
+  // scene.environmentIntensity). v68r (user 12-05 1A): the per-material strength (envMapIntensity × the map's envIntensity, the gun's
+  // ×0.6–2.2 normalisation) has had no effect since v65z (its line sat inside a comment) and is gone — the maps keep the look they have
+  // had since; the map's envIntensity (envK) still sizes the low preset's ambient fill (15_postfx).
   applyEnvIntensity() {
-    // v62q (three r170): a material lit by scene.environment has its envMapIntensity replaced by scene.environmentIntensity
-    // (r163+), so the per-material scale below was dropped — the warehouse's IBL came out 2.5× brighter. Each such material gets
-    // the scene's environment as its OWN envMap (sceneEnv: re-pointed, or cleared when a preset drops the IBL, on every call)
-    const k = this.envK, seen = new Set();
-    const set = (m, mul, env) => {
+    const seen = new Set();
+    const set = (m, env) => {
       if (!m || seen.has(m) || !('envMapIntensity' in m)) return; seen.add(m);
       if (!m.envMap || m.userData.sceneEnv) { m.envMap = env || null; m.userData.sceneEnv = true; }
-      if (m.userData.env === undefined) m.userData.env = m.envMapIntensity ?? 1; // (v65z ?? not ||: a material set to 0 — SF2's baked light carries its ambient — keeps 0) m.envMapIntensity = m.userData.env * k * mul;
     };
-    this.scene.traverse((o) => { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => set(m, 1, this.scene.environment)); });
-    // viewmodel: reflections normalised to the same average brightness on every map (v19) — dark gun metal still reads as metal on dim maps
-    // (up to ×2.2, the v16 value) but no longer turns chrome-white under bright HDRI skies (harbor sunset was ×4 brighter than desert)
-    const ml = this.vmEnv && this.vmEnv.userData.meanLum, vmMul = ml ? clamp(0.2 / (ml * k), 0.6, 2.2) : 2.2;
-    if (this.weapons) this.weapons.scene.traverse((o) => { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => set(m, vmMul, this.weapons.scene.environment)); }); // (v62t applyWorld runs it before the weapons exist)
+    this.scene.traverse((o) => { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => set(m, this.scene.environment)); });
+    if (this.weapons) this.weapons.scene.traverse((o) => { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => set(m, this.weapons.scene.environment)); }); // (v62t applyWorld runs it before the weapons exist)
   }
 
   _zonePoints(z) {
