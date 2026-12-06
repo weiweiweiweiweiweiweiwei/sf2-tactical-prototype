@@ -1188,8 +1188,7 @@ class GpuPacer {
 
 const Settings = {
   data: {
-    sens: 2.0, zoomSens: 1.0, volume: 0.8, fov: 75, quality: 'high', hdri: true, adsMode: 'toggle', announcer: true, showFps: true, stats: true, // (v68s stats: the anonymous visit count, App.loadStats)
-    hipMode: 'precise', killcam: true,
+    sens: 2.0, zoomSens: 1.0, volume: 0.8, fov: 75, quality: 'high', hdri: true, adsMode: 'toggle', announcer: true, showFps: true, hipMode: 'precise', killcam: true,
     hitSound: 'sf2', // v38 ESC → 命中音效 (audition list, HIT_SOUNDS); v64e SF2's own by default
     tdm5k: true, // v68l (Settings.load: an old TDM target of 1000 moves to 5000 once)
     hudStyle: 'minimal', // v19: 'minimal' (SF2) | 'panel' (v5)

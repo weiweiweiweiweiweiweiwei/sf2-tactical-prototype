@@ -17,10 +17,7 @@ import { LoopbackTransport, NetClient, NetCodec, NetHost } from './18_net.js';
 import { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, NET_STATE } from './18b_online.js';
 import { ROOM_ST, RoomGuest, RoomHost, RoomLink, roomCfgOut, roomCfgSafe, validPw } from './18c_room.js';
 import { Friends, fmtFriend } from './18d_friends.js';
-// v68s Cloudflare Web Analytics (App.loadStats): the site token from the Cloudflare dashboard (Web Analytics → the site → JS snippet);
-// empty = no statistics at all. Counted only on the published game's host.
-const STATS_TOKEN = '', STATS_HOST = 'weiweiweiweiweiweiweiwei.github.io';
-
+import { PlayStats } from './18e_stats.js';
 /* =====================================================================
    APP — renderer, shared resources, room/lobby, loading flow, pause,
    settings, end screen and the main loop.
@@ -58,7 +55,7 @@ class App {
     this.last = performance.now(); this._mouse = { x: 0, y: 0 };
     this.fpsAcc = 0; this.fpsFrames = 0; this.fpsText = '';
     this.$ = (id) => document.getElementById(id);
-    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize(); this.igpuTip(); this.loadStats(); // (v68d the first hub is not entered through showHub)
+    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize(); this.igpuTip(); this.stats = new PlayStats(this); // (v68t play statistics) (v68d the first hub is not entered through showHub)
     this.$('optGpu').textContent = this.gpuName + (this.gpuIntegrated ? '（內顯）' : '');
     addEventListener('resize', () => this.onResize());
     addEventListener('beforeunload', (e) => { if (this.match && (this.state === 'playing' || this.state === 'paused')) { e.preventDefault(); e.returnValue = ''; } });
@@ -165,16 +162,6 @@ class App {
   // v68d the browser picked the integrated GPU (a hybrid laptop's discrete one is several times faster: 18.6 → 2.8 ms a frame
   // measured on the same map). Told in the hub, at most three times per computer, never inside the desktop app (it asks for
   // the discrete GPU itself), and not if this computer's best GPU may well be the integrated one — we cannot see the others.
-  // v68s anonymous visit statistics (user 12-05 1B 2A): Cloudflare Web Analytics' beacon — visits, where they came from (an invite
-  // link, another site), country, device; no cookies, no names. Only on the published game (GitHub Pages, also inside the desktop app),
-  // only with the site token set (STATS_TOKEN), and not if the player turned it off (設定 → 匿名造訪統計; the hub's corner says so).
-  loadStats() {
-    const on = !!STATS_TOKEN && location.hostname === STATS_HOST && Settings.data.stats !== false;
-    this.$('hubStat').style.display = STATS_TOKEN && location.hostname === STATS_HOST ? '' : 'none';
-    if (!on || this.statsOn) return; this.statsOn = true;
-    const s = document.createElement('script'); s.defer = true; s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
-    s.setAttribute('data-cf-beacon', JSON.stringify({ token: STATS_TOKEN })); document.head.appendChild(s);
-  }
   igpuTip() {
     if (this._igpuTip || !this.gpuIntegrated || /Electron/.test(navigator.userAgent)) return; this._igpuTip = true;
     const n = Settings.data.igpuTip || 0; if (n >= 3) return; Settings.data.igpuTip = n + 1; Settings.save();
@@ -826,6 +813,7 @@ class App {
     this.hud.reset(); this.hud.show(true); this.hud.setWeapon(m.weapons);
     this.state = 'playing'; this.last = performance.now();
     if (this.room) this.room.status('playing');
+    this.stats.matchStart(m, net); // (v68t)
     this.input.lock();
   }
 
@@ -853,7 +841,7 @@ class App {
     const $ = this.$; clearInterval(this.endTimer); this.closeChat(); $('chatlog').replaceChildren();
     for (const id of ['endscreen', 'pause', 'settings', 'lbCount']) $(id).classList.remove('on');
     this.input.unlock(); this.hud.show(false);
-    if (this.match) { if (this.match.net) this.match.net.close(); this.match.dispose(); this.match = null; }
+    if (this.match) { this.stats.matchEnd(this.match, false); if (this.match.net) this.match.net.close(); this.match.dispose(); this.match = null; } // (v68t left early → 'quit')
     this.netClient = null; if (this.room) this.room.dropLink();
   }
 
@@ -977,9 +965,8 @@ class App {
       const demo = () => { this.audio.init(); AudioEngine.loadSamples(); [0, 260, 520].forEach((d, i) => setTimeout(() => this.audio.hit(['body', 'head', 'kill'][i]), d)); };
       sel('optHit', 'hitSound', demo); $('optHitPlay').addEventListener('click', demo); } // v38: preview body → head → kill on change
     sel('optAds', 'adsMode'); sel('optHip', 'hipMode'); sel('optHud', 'hudStyle', () => this.hud.applyStyle());
-    const chk = (id, key, apply) => { const el = $(id); el.checked = !!S[key]; el.addEventListener('change', () => { S[key] = el.checked; Settings.save(); if (apply) apply(el.checked); }); };
+    const chk = (id, key) => { const el = $(id); el.checked = !!S[key]; el.addEventListener('change', () => { S[key] = el.checked; Settings.save(); }); };
     chk('optHdri', 'hdri'); chk('optAnn', 'announcer'); chk('optFps', 'showFps'); chk('optKc', 'killcam');
-    chk('optStats', 'stats', (on) => { if (on) this.loadStats(); else if (this.statsOn) this.roomToast('已關閉匿名造訪統計（下次開啟遊戲起不再送出）'); }); // (v68s)
   }
 
   openSettings() { this.audio.init(); this.audio.uiClick(); this.$('settings').classList.add('on'); }
@@ -996,7 +983,7 @@ class App {
 
   onMatchEnd(m) {
     const $ = this.$;
-    this.state = 'ended'; this.input.unlock(); m.weapons.trigger = false;
+    this.state = 'ended'; this.input.unlock(); m.weapons.trigger = false; this.stats.matchEnd(m, true); // (v68t)
     this.hud.scoreboard(null); this.hud.freeze(false); this.hud.showDeath(false); this.hud.spectate(null); this.hud.roundBanner(null);
     if (this.room) { if (this.room.role === 'host') { this.room.phase = 'room'; this.room.mcfg = null; } this.room.status('ended'); } // nobody can join an ended match
     const mine = m.winner === m.player.team, draw = !m.winner, t = $('endTitle');

@@ -34,4 +34,5 @@ import './18_net.js';
 import './18b_online.js';
 import './18c_room.js';
 import './18d_friends.js';
+import './18e_stats.js';
 import './17_app.js';

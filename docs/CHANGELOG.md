@@ -2501,3 +2501,20 @@
   - 大廳右下角一行小字告知；設定多一個「匿名造訪統計」，關掉就不載入（已載入的話下次開遊戲起停止）。
   - `STATS_TOKEN` 目前是空的，所以什麼都不會送，也不會出現那行字。等使用者在 Cloudflare 建好網站給 token。
   - 測過（`tools/out/_statstest.mjs`，把 Pages 網址導到本機檔案）：有 token 時載入一次、出現告知；設定關掉時不載入；沒有 token 時兩者都沒有。
+
+### v68t（本機，2026-12-06）：遊玩統計改記在 Supabase（更正 v68s）
+- 更正：使用者 12-05 回的「ABAA」是 **1A 自己記在 Supabase、2B 不告知玩家**。v68s 讀成 1B Cloudflare、2A 告知，做錯了（使用者 12-06 指出）。
+- 拿掉 v68s 的 Cloudflare 統計程式、大廳右下角的告知小字、設定裡的「匿名造訪統計」。`src/00_head.html`、`src/01_core.js` 回到 v68r 的樣子。
+- **Supabase**（sf2-tactical，東京，免費）新增：
+  - 兩張表：`stats_sessions` 每次開遊戲一筆，`stats_matches` 每局一筆。
+  - 四個寫入函式：`stats_open`、`stats_beat`、`stats_match_start`、`stats_match_end`。
+  - 三個檢視表：`stats_online`、`stats_daily`、`stats_people`。
+  - 公開金鑰只能呼叫這四個函式，表和檢視表都讀不到、也不能直接寫（測過，回 401）。
+- **遊戲**（`src/18e_stats.js` 新，`src/17_app.js`）：
+  - 開遊戲時送一筆，之後每分鐘回報一次；從背景切回來時也回報。
+  - 開局時（可以動的那一刻）送一筆。看到結算畫面時記贏／輸／平手；中途離開或關掉分頁時記成離開。
+  - 只在 GitHub Pages 的正式網址送，自動化測試的瀏覽器不送。
+  - 記什麼、怎麼看寫在 `docs/play-stats.md`。
+- 測試（`tools/out/_playstats.mjs`，把正式網址導到本機檔案，資料標成測試）：
+  - 一局打完（贏，4 殺 2 死）、一局中途離開、一局直接關分頁，三局都正確寫進資料庫。關分頁那局用 keepalive 也送到了。
+  - 沒有測試旗標的自動化瀏覽器一筆都沒送。
