@@ -1,4 +1,4 @@
-import { MODE_TABS, PLAY_MODES, modeMaps, playMode, activeLoadouts, activeQuality, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, APEX_OPTICS, APEX_RARITY, apexKit, apexMagnif, apexOptic, AUTO_Q, calcDamage, CFG, clamp, damp, DIFFICULTY, GpuPacer, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, mapThumb, MODES, nextFrame, pick, PRIMARY_IDS, Q_LABEL, Q_ORDER, QUALITY, RGBELoader, RoomEnvironment, RULES, SECONDARY_IDS, setAutoQ, setGpuIntegrated, Settings, sleep, STAR_BADGE, THREE, TIPS, TYPE_LABEL, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, weaponStats } from './01_core.js';
+import { MODE_TABS, PLAY_MODES, modeMaps, playMode, roomBots, activeLoadouts, activeQuality, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, APEX_OPTICS, APEX_RARITY, apexKit, apexMagnif, apexOptic, AUTO_Q, calcDamage, CFG, clamp, damp, DIFFICULTY, GpuPacer, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, mapThumb, MODES, nextFrame, pick, PRIMARY_IDS, Q_LABEL, Q_ORDER, QUALITY, RGBELoader, RoomEnvironment, RULES, SECONDARY_IDS, setAutoQ, setGpuIntegrated, Settings, sleep, STAR_BADGE, THREE, TIPS, TYPE_LABEL, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, weaponStats } from './01_core.js';
 import { ACOUSTICS, AudioEngine, GUN_PROFILES, HIT_SOUNDS } from './02_audio.js';
 import { CAO, MaterialLib, TextureFactory } from './03_textures.js';
 import { triBox, triHeight } from './04_collision.js';
@@ -17,7 +17,7 @@ import { LoopbackTransport, NetClient, NetCodec, NetHost } from './18_net.js';
 import { BackgroundTicker, ONLINE, RoomDirectory, RtcClientTransport, RtcHostTransport, fmtCode, inviteLink, parseCode, roomCode, NET_STATE } from './18b_online.js';
 import { ROOM_ST, RoomGuest, RoomHost, RoomLink, roomCfgOut, roomCfgSafe, validPw } from './18c_room.js';
 import { Friends, fmtFriend } from './18d_friends.js';
-import { PlayStats } from './18e_stats.js';
+import { Feedback, PlayStats } from './18e_stats.js';
 /* =====================================================================
    APP — renderer, shared resources, room/lobby, loading flow, pause,
    settings, end screen and the main loop.
@@ -55,7 +55,7 @@ class App {
     this.last = performance.now(); this._mouse = { x: 0, y: 0 };
     this.fpsAcc = 0; this.fpsFrames = 0; this.fpsText = '';
     this.$ = (id) => document.getElementById(id);
-    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize(); this.igpuTip(); this.stats = new PlayStats(this); // (v68t play statistics) (v68d the first hub is not entered through showHub)
+    this.buildLobby(); this.bindInput(); this.bindMenus(); this.onResize(); this.igpuTip(); this.stats = new PlayStats(this); this.feedback = new Feedback(this); // (v68t play statistics) (v68d the first hub is not entered through showHub)
     this.$('optGpu').textContent = this.gpuName + (this.gpuIntegrated ? '（內顯）' : '');
     addEventListener('resize', () => this.onResize());
     addEventListener('beforeunload', (e) => { if (this.match && (this.state === 'playing' || this.state === 'paused')) { e.preventDefault(); e.returnValue = ''; } });
@@ -125,7 +125,7 @@ class App {
     };
     code.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') this.joinRoom(code.value); };
     $('hubJoinGo').onclick = () => this.joinRoom(code.value); $('hubJoinGo').disabled = true;
-    $('hubWh').onclick = () => this.openWarehouse(); $('hubSettings').onclick = () => this.openSettings(); $('hubFull').onclick = () => this.toggleFullscreen();
+    $('hubWh').onclick = () => this.openWarehouse(); $('hubFeedback').onclick = () => this.feedback.open(); $('hubSettings').onclick = () => this.openSettings(); $('hubFull').onclick = () => this.toggleFullscreen();
     this.dir.onChange = (rooms) => this.renderRooms(rooms);
     // v68d the label follows the connection (user 12-03 2C): the socket reconnects by itself — after a drop the label says so,
     // and a lobby that started offline fills in once the server answers (it used to stay 「離線」 until a reload)
@@ -204,11 +204,11 @@ class App {
     if (!list.some(([k]) => k === this.hmPick) && list.length) this.hmPick = list[0][0];
     $('hmTabs').innerHTML = MODE_TABS.map((t) => `<button data-t="${t.id}" class="${t.id === tab ? 'on' : ''}">${t.name}<small>${t.en}</small></button>`).join('');
     $('hmTabs').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.audio.uiClick(); this.hmTab = b.dataset.t; this.renderModeSelect(); }; });
-    $('hmList').innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? 'on' : ''}"><b>${m.name}</b><small>${m.en}</small><em class="${m.bots ? 'ai' : ''}">${m.bots ? 'AI 機器人' : '真人對戰'}</em></button>`).join('');
+    $('hmList').innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? 'on' : ''}"><b>${m.name}</b><small>${m.en}</small><em class="ai">可加 AI</em></button>`).join('');
     $('hmList').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.audio.uiClick(); this.hmPick = b.dataset.k; this.renderModeSelect(); }; b.ondblclick = () => { this.hmPick = b.dataset.k; this.createFromModeSelect(); }; });
     const M = PLAY_MODES[this.hmPick], maps = modeMaps(this.hmPick, MAPS);
     $('hmName').textContent = M.name; $('hmEn').textContent = M.en + (M.sf2 ? ' · SF2 ' + M.sf2 : '');
-    $('hmDesc').textContent = M.desc + (M.bots ? '' : '。這個模式沒有 AI：需要朋友（或房間列表上的玩家）加入對面的隊伍。');
+    $('hmDesc').textContent = M.desc + '。房間裡可以開關 AI 機器人和選難易度。';
     $('hmMaps').innerHTML = `<b>可玩地圖 ${maps.length} 張</b>${maps.map((i) => esc(MAPS[i].name)).join('、')}`;
   }
   createFromModeSelect() {
@@ -291,7 +291,7 @@ class App {
     const next = old.successor();
     if (next && next.id === old.myId) {
       const c = old.cfg, L = Settings.data.lobby;
-      if (c) { Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies }); L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]); Settings.save(); }
+      if (c) { Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, ai: c.ai, allies: c.allies, enemies: c.enemies }); L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]); Settings.save(); }
       const r = this.room = new RoomHost(this, { code: old.code, migrate: true, pw: old.pw }); r.chat = old.chat;
       this.roomToast('房主離開了 · 你成為新的房主');
       r.ready.then(() => { if (this.room === r) this.onRoomChange(r); })
@@ -611,7 +611,7 @@ class App {
     $('lbMapName').textContent = `${def.name} · ${def.en}`;
     const PM = playMode(L), okMaps = modeMaps(L.pm, MAPS); // v68p the room's mode decides its maps (SF2 SupportMaps) and whether bots play
     [...$('lbMaps').children].forEach((b, i) => { b.classList.toggle('on', i === L.map); b.style.display = okMaps.includes(i) ? '' : 'none'; });
-    $('lobby').classList.toggle('pvp', !PM.bots);
+    $('lobby').classList.toggle('pvp', !roomBots(L));
     const mark = (id, val) => [...$(id).children].forEach((b) => b.classList.toggle('on', String(b.dataset.v) === String(val)));
     mark('lbLoadout', L.loadout);
     const rc = L.ruleCfg[L.rule] || (L.ruleCfg[L.rule] = Object.assign({}, R.def)), roundsLike = R.timeUnit === 'sec';
@@ -633,11 +633,12 @@ class App {
     this._dd('ddTarget', R.targetText ? '勝利條件' : roundsLike ? '勝負局數' : '勝利分數', tl(rc.target),
       R.targets.map((v) => [v, tl(v)]), (v) => { if (host()) { rc.target = +v; this.refreshLobby(); } }, rc.target);
     this._dd('ddMode', '武器限制', MODES[L.mode].name, Object.entries(MODES).map(([k, m]) => [k, m.name]), (v) => { if (host()) { L.mode = v; this.refreshLobby(); } }, L.mode);
-    this._dd('ddRule', '模式', PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, `${m.name}${m.bots ? ' · AI' : ''}`]), (v) => {
+    this._dd('ddRule', '模式', PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, m.name]), (v) => {
       if (!host()) return; this.setPlayMode(v); this.refreshLobby(); this.warm(Settings.data.lobby.map);
     }, L.pm);
-    if (PM.bots) this._dd('ddDiff', 'AI 難易度', DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => { if (host()) { L.difficulty = +v; this.refreshLobby(); } }, L.difficulty);
-    else this._dd('ddDiff', 'AI', '無 AI（真人對戰）', null, () => this.roomToast('這個模式沒有 AI 機器人：要和 AI 打，建立房間時選「AI 模式 → 虛擬對戰」'));
+    // v68x every mode: AI off (people only) or one of the four levels (user 12-21)
+    this._dd('ddDiff', 'AI 機器人', roomBots(L) ? DIFFICULTY[L.difficulty].name : '關閉（真人對戰）', [[-1, '關閉（真人對戰）'], ...DIFFICULTY.map((d, i) => [i, d.name])],
+      (v) => { if (!host()) return; v = +v; if (v < 0) L.ai = false; else { L.ai = true; L.difficulty = v; } Settings.save(); this.refreshLobby(); }, roomBots(L) ? L.difficulty : -1);
     $('lbAllies').textContent = L.allies; $('lbEnemies').textContent = L.enemies;
     this._dd('ddOpts', '進階', '設置', null, () => { if (host()) { $('lbOptModal').classList.add('on'); this.audio.uiClick(); } });
     const lo = activeLoadouts(this._gs())[L.loadout];
@@ -694,7 +695,7 @@ class App {
   renderTeams(L) {
     const $ = this.$, r = this.room, myId = r ? r.myId : 'me';
     const members = r ? r.members : [{ id: 'me', name: Settings.data.nick || 'YOU', team: 'alpha', host: true, st: 'room', order: 0 }];
-    const canSwitch = !!r && r.role === 'guest' && r.entered && r.phase === 'room', pvp = !playMode(L).bots;
+    const canSwitch = !!r && r.role === 'guest' && r.entered && r.phase === 'room', pvp = !roomBots(L);
     for (const [team, list, size, lbl, sw] of [['alpha', 'lbListA', L.allies, 'lbAllyLbl', 'lbJoinA'], ['bravo', 'lbListB', L.enemies, 'lbEnemyLbl', 'lbJoinB']]) {
       const hs = members.filter((m) => m.team === team).sort((a, b) => a.order - b.order), n = Math.max(size, hs.length), ol = $(list), names = BOT_NAMES[team];
       ol.innerHTML = '';
@@ -946,7 +947,7 @@ class App {
   bindMenus() {
     const $ = this.$, S = Settings.data;
     $('pResume').onclick = () => { this.audio.uiClick(); this.input.lock(); setTimeout(() => { if (this.state === 'paused' && !this.input.locked) $('pMsg').textContent = '瀏覽器限制：請稍候一秒再按一次「繼續遊戲」'; }, 600); };
-    $('pSettings').onclick = () => this.openSettings();
+    $('pSettings').onclick = () => this.openSettings(); $('pFeedback').onclick = () => this.feedback.open();
     $('pLeave').onclick = () => { this.audio.uiClick(); this.returnToLobby(); };
     $('endBack').onclick = () => this.returnToLobby();
     $('setClose').onclick = () => { $('settings').classList.remove('on'); Settings.save(); };

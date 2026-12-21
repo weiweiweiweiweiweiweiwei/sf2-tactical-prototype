@@ -1079,14 +1079,16 @@ const MODE_TABS = [
 ];
 // rule: the match rule (RULES) · bots: AI soldiers fill the teams · maps(def): the maps it plays on (none = every map) · sf2: SF2's class
 const PLAY_MODES = {
-  tdm: { name: '團隊死鬥', en: 'TEAM DEATHMATCH', tab: 'classic', rule: 'tdm', bots: false, sf2: 'TeamDeathGame', desc: '真人對戰 · 陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝' },
-  rounds: { name: '回合殲滅', en: 'ELIMINATION', tab: 'classic', rule: 'rounds', bots: false, sf2: 'RoundTDMGame', desc: '真人對戰 · 陣亡本回合不復活 · 先贏得指定回合數' },
-  relic: { name: '奪取戰', en: 'SEIZURE', tab: 'classic', rule: 'relic', bots: false, sf2: 'SeizureGame', desc: '真人對戰 · 藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制' },
-  tower: { name: '佔領模式', en: 'CAPTURE', tab: 'casual', rule: 'tower', bots: false, sf2: 'CaptureMode', desc: '真人對戰 · SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖', maps: (d) => !!(d.objectives && d.objectives.cap) },
-  dom: { name: '佔領戰', en: 'DOMINATION', tab: 'casual', rule: 'dom', bots: false, sf2: null, desc: '真人對戰 · 按住 E 佔領 A/B/C 三個據點，佔點隨時間得分' },
+  tdm: { name: '團隊死鬥', en: 'TEAM DEATHMATCH', tab: 'classic', rule: 'tdm', bots: false, sf2: 'TeamDeathGame', desc: '陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝' },
+  rounds: { name: '回合殲滅', en: 'ELIMINATION', tab: 'classic', rule: 'rounds', bots: false, sf2: 'RoundTDMGame', desc: '陣亡本回合不復活 · 先贏得指定回合數' },
+  relic: { name: '奪取戰', en: 'SEIZURE', tab: 'classic', rule: 'relic', bots: false, sf2: 'SeizureGame', desc: '藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制' },
+  tower: { name: '佔領模式', en: 'CAPTURE', tab: 'casual', rule: 'tower', bots: false, sf2: 'CaptureMode', desc: 'SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖', maps: (d) => !!(d.objectives && d.objectives.cap) },
+  dom: { name: '佔領戰', en: 'DOMINATION', tab: 'casual', rule: 'dom', bots: false, sf2: null, desc: '按住 E 佔領 A/B/C 三個據點，佔點隨時間得分' },
   ai_tdm: { name: '虛擬對戰', en: 'AI TEAM DEATHMATCH', tab: 'ai', rule: 'tdm', bots: true, sf2: 'AITeamDeathGame', desc: '真人 + AI 機器人的團隊死鬥 · 空位由 AI 補滿 · 可調 AI 難易度' },
 };
 const playMode = (L) => PLAY_MODES[L && L.pm] || PLAY_MODES.ai_tdm;
+// v68x (user 12-21: every mode can have AI bots again): the room's own AI switch, on unless the host turned it off (L.ai === false)
+const roomBots = (L) => !(L && L.ai === false);
 const modeMaps = (pm, maps) => { const f = (PLAY_MODES[pm] || PLAY_MODES.ai_tdm).maps; return maps.map((d, i) => i).filter((i) => !f || f(maps[i])); };
 const FREEZE_TIME = 5;
 
@@ -1311,5 +1313,5 @@ function loadoutDefs(mode, loadout) {
 
 
 export { b64bytes };
-export { MODE_TABS, PLAY_MODES, modeMaps, playMode };
+export { MODE_TABS, PLAY_MODES, modeMaps, playMode, roomBots };
 export { apexKit, apexMagnif, APEX_RARITY, activeLoadouts, DEFAULT_LOADOUTS_APEX, gunSetOf, isApexGun, setGunSet, APEX_BARREL_LV, APEX_MAG_KIND, APEX_MAG_LV, apexOptic, APEX_OPTICS, sf2Load, sf2Speed, APEX, APEX_POOL, APEX_STEP, APEX_WEAPONS, AUTO_Q, BOT_POOLS, CANNON, CFG, DIFFICULTY, DRACOLoader, EffectComposer, FREEZE_TIME, FrameProfiler, FullScreenQuad, GLTFLoader, KTX2Loader, GTAOPass, GpuPacer, LOADOUT_KEYS, MODES, OutputPass, PART_MULT, POINTS, PRIMARY_IDS, Pass, QUALITY, Q_LABEL, Q_ORDER, RGBELoader, RULES, RenderPass, RoomEnvironment, RoundedBoxGeometry, SECONDARY_IDS, SMAAPass, STAR_BADGE, Settings, SkeletonUtils, Sky, THREE, TIPS, TMP_V1, TMP_V2, TMP_V3, TMP_V4, TYPE_LABEL, UnrealBloomPass, WEAPON_BLURBS, WEAPON_DATABASE, WEAPON_DEFS, WEAPON_ICONS, activeQuality, apexShield, calcDamage, clamp, damp, lerp, loadoutDefs, mapThumb, mergeGeometries, mulberry32, nextFrame, pick, rand, randInt, setAutoQ, setGpuIntegrated, gpuIntegrated, shotRng, sleep, weaponStats, wrapAngle };

@@ -73,4 +73,50 @@ class PlayStats {
   }
 }
 
-export { PlayStats };
+/* v68x FEEDBACK (user 12-21): the hub's ⚑ 回報 and the pause menu's 回報問題 open one window; it posts to the Edge Function
+   sf2-feedback (stored in sf2_feedback, mailed to the owner when set up; read on admin/index.html). Works on every copy of the
+   game (Pages, desktop app, local file), unlike the statistics. */
+const FB_URL = 'https://xdacaaxopfntdwpvrdky.supabase.co/functions/v1/sf2-feedback';
+class Feedback {
+  constructor(app) {
+    this.app = app; this.kind = 'bug'; const $ = (id) => document.getElementById(id); this.$ = $;
+    $('fbClose').onclick = () => this.close(); $('fbModal').onclick = (e) => { if (e.target === $('fbModal')) this.close(); };
+    $('fbModal').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); this.close(); } else if (e.key === 'Enter' && e.ctrlKey) this.send(); });
+    $('fbModal').addEventListener('keyup', (e) => e.stopPropagation());
+    $('fbKind').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.kind = b.dataset.v; this.mark(); }; });
+    $('fbSend').onclick = () => this.send();
+  }
+  mark() { this.$('fbKind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.kind)); }
+  open() {
+    const $ = this.$; if (document.pointerLockElement) document.exitPointerLock();
+    $('fbMsg').textContent = ''; $('fbMsg').className = ''; $('fbSend').disabled = false; this.mark();
+    $('fbModal').classList.add('on'); setTimeout(() => $('fbBody').focus(), 30);
+  }
+  close() { this.$('fbModal').classList.remove('on'); }
+  get isOpen() { return this.$('fbModal').classList.contains('on'); }
+  _ctx() {
+    const a = this.app, m = a.match, L = Settings.data.lobby, ua = navigator.userAgent;
+    let build = ''; try { build = new Date(document.lastModified).toISOString().slice(0, 16); } catch (e) { /* */ }
+    return { build, where: location.protocol === 'file:' ? 'file' : location.hostname, desktop: /Electron\//.test(ua), state: m ? a.state : a.room ? 'room' : 'hub',
+      map: m && m.def ? m.def.id : '', mode: (m && m.config && m.config.pm) || L.pm || '', net: a.room ? a.room.role : 'solo', bots: m ? m.bots.length : '',
+      ua: ua.slice(0, 200), gpu: a.gpuName || '', quality: Settings.data.quality, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, lang: navigator.language };
+  }
+  async send() {
+    const $ = this.$, body = $('fbBody').value.trim(), msg = $('fbMsg');
+    if (!body) { msg.textContent = '請先寫下想回報的內容'; $('fbBody').focus(); return; }
+    $('fbSend').disabled = true; msg.className = ''; msg.textContent = '送出中…';
+    const st = this.app.stats; let cid = st && st.cid;
+    if (!cid) try { cid = localStorage.getItem(CID_KEY); if (!cid) { cid = crypto.randomUUID(); localStorage.setItem(CID_KEY, cid); } } catch (e) { cid = 'nostore'; }
+    try {
+      const r = await fetch(FB_URL, { method: 'POST', headers: { apikey: STATS_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: this.kind, body, contact: $('fbContact').value.trim(), nick: Settings.data.nick || '', cid, sid: st && st.sid, ctx: $('fbCtx').checked ? this._ctx() : null }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.message || `HTTP ${r.status}`);
+      msg.className = 'ok'; msg.textContent = '已送出，謝謝你的回報！'; $('fbBody').value = '';
+      setTimeout(() => { if (msg.className === 'ok') this.close(); }, 1600);
+    } catch (e) { msg.textContent = '送出失敗：' + (e.message || e) + '（檢查網路後再試一次）'; }
+    $('fbSend').disabled = false;
+  }
+}
+
+export { PlayStats, Feedback };

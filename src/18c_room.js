@@ -1,4 +1,4 @@
-import { DIFFICULTY, MODES, PLAY_MODES, RULES, Settings, clamp, playMode } from './01_core.js';
+import { DIFFICULTY, MODES, PLAY_MODES, RULES, Settings, clamp, playMode, roomBots } from './01_core.js';
 import { MAPS } from './07_maps.js';
 import { safeName } from './12c_netutil.js';
 import { NET_VERSION } from './18_net.js';
@@ -28,12 +28,12 @@ const ROOM_ST = { room: '', ready: '已準備', armory: '備戰中', loading: '�
 // the room's settings as the host sends them, and as a member accepts them (a broken or hostile value can never reach Match)
 function roomCfgOut() {
   const L = Settings.data.lobby;
-  return { map: L.map, mode: L.mode, pm: L.pm, rule: L.rule, difficulty: L.difficulty, allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
+  return { map: L.map, mode: L.mode, pm: L.pm, rule: L.rule, difficulty: L.difficulty, ai: roomBots(L), allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
 }
 function roomCfgSafe(c) {
   c = c && typeof c === 'object' ? c : {};
   const pm = Object.prototype.hasOwnProperty.call(PLAY_MODES, c.pm) ? c.pm : 'ai_tdm', rule = PLAY_MODES[pm].rule, R = RULES[rule], rc = (c.ruleCfg && c.ruleCfg[rule]) || {};
-  return { pm, map: clamp(c.map | 0, 0, MAPS.length - 1), mode: Object.prototype.hasOwnProperty.call(MODES, c.mode) ? c.mode : 'general', rule, difficulty: clamp(c.difficulty | 0, 0, DIFFICULTY.length - 1),
+  return { pm, map: clamp(c.map | 0, 0, MAPS.length - 1), mode: Object.prototype.hasOwnProperty.call(MODES, c.mode) ? c.mode : 'general', rule, difficulty: clamp(c.difficulty | 0, 0, DIFFICULTY.length - 1), ai: c.ai !== false,
     allies: clamp(c.allies | 0, 1, 12), enemies: clamp(c.enemies | 0, 1, 12), opts: { pickup: !(c.opts && c.opts.pickup === false), killcam: !(c.opts && c.opts.killcam === false), ff: !!(c.opts && c.opts.ff), dmg: c.opts && c.opts.dmg === 'apex' ? 'apex' : 'sf2', guns: c.opts && c.opts.guns === 'apex' ? 'apex' : 'sf2' },
     ruleCfg: { [rule]: { target: R.targets.includes(rc.target) ? rc.target : R.def.target, time: R.times.includes(rc.time) ? rc.time : R.def.time } } };
 }
@@ -114,7 +114,7 @@ class RoomHost extends RoomSession {
       if (this.members.length >= ONLINE.maxPlayers) { this.t.send(from, { k: 'rreject', why: `房間已滿（最多 ${ONLINE.maxPlayers} 人）` }); return; }
       // AI modes: friends land on the host's team (play together against bots); people-only modes: the team with fewer people,
       // as long as it has a free slot (the N vs N setting is each team's size). One click on the other team switches.
-      const L = Settings.data.lobby, pvp = !playMode(L).bots;
+      const L = Settings.data.lobby, pvp = !roomBots(L);
       let team = d.team === 'alpha' || d.team === 'bravo' ? d.team : pvp ? (this.humans('alpha').length <= this.humans('bravo').length ? 'alpha' : 'bravo') : this.humans('alpha').length < Math.max(2, L.allies) ? 'alpha' : 'bravo';
       if (pvp && !this.hasSlot(team)) team = team === 'alpha' ? 'bravo' : 'alpha';
       if (pvp && !this.hasSlot(team)) { this.t.send(from, { k: 'rreject', why: `房間已滿（每隊 ${L.allies} 人）` }); return; }
@@ -137,7 +137,7 @@ class RoomHost extends RoomSession {
   say(text, team = false) { const t = chatText(text); if (!t) return false; const me = this.members[0]; this._addChat({ n: me.name, c: me.team, t, tm: team, sys: false, me: true }); this._deliver({ n: me.name, c: me.team, t, tm: team, sys: false }, 'host'); return true; }
   sys(text, except = null) { this._deliver({ n: '', c: null, t: chatText(text), tm: false, sys: true }, except); }
   // a free slot on that team? (AI modes: always — a person takes a bot's place)
-  hasSlot(team) { const L = Settings.data.lobby; return !!playMode(L).bots || this.humans(team).length < (team === 'alpha' ? L.allies : L.enemies); }
+  hasSlot(team) { const L = Settings.data.lobby; return roomBots(L) || this.humans(team).length < (team === 'alpha' ? L.allies : L.enemies); }
   _state() { return { code: this.code, phase: this.phase, cfg: roomCfgOut(), mcfg: this.mcfg, members: this.members, pub: this.pub, lock: !!this.pw, pw: this.pw }; }
   // something changed: tell the members (one message per burst of changes) and redraw the room
   _changed() { this.broadcast(); this.app.onRoomChange(this); }

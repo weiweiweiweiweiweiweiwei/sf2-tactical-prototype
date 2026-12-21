@@ -268,6 +268,12 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 .lb-lo #lbWarehouse{font-size:13px;padding:5px 10px}.lb-lo #lbLoadoutInfo{width:100%;font-size:13px;color:var(--dim)}.lb-lo #lbMsg{width:100%}
 #lobby .btn.start{width:300px;height:84px;font-size:34px;letter-spacing:4px;background:linear-gradient(180deg,#ffd257,#f39a12);color:#2a1700;border:2px solid #ffe08a;box-shadow:0 0 22px rgba(255,180,40,.35)}
 #lobby .btn.start.wait{background:linear-gradient(180deg,#5a6a7a,#2c3946);color:#cfd8e0;border-color:#7d8d9d;box-shadow:none;font-size:24px}
+#fbModal{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}#fbModal.on{display:flex}
+#fbModal .fbz{width:560px;max-width:94vw;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:14px 18px 16px;display:flex;flex-direction:column;gap:10px}
+#fbModal header{display:flex;justify-content:space-between;align-items:center;font-size:17px}.fb-kind{display:flex;gap:8px}.fb-kind button{flex:1;padding:8px 0;font-size:15px;color:var(--dim);background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);border-radius:4px;cursor:pointer}
+.fb-kind button.on{color:#fff;border-color:var(--accent);background:rgba(255,255,255,.1)}#fbBody{height:150px;resize:vertical;font:15px/1.5 inherit;font-family:inherit;color:#eee;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:8px;outline:none}
+#fbContact{font-size:14px;color:#eee;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:7px 8px;outline:none}#fbBody:focus,#fbContact:focus{border-color:var(--accent)}
+.fb-ctx{font-size:13px;color:var(--dim);display:flex;gap:6px;align-items:center;cursor:pointer}.fb-foot{display:flex;justify-content:space-between;align-items:center;gap:10px}#fbMsg{font-size:14px;color:#ffd27a}#fbMsg.ok{color:#8fe39b}.fb-foot .btn{padding:7px 28px}
 .lb-modal{position:absolute;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}.lb-modal.on{display:flex}
 .lb-modal .mz{display:block;zoom:1;width:1040px;max-height:720px;overflow-y:auto;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:14px 18px 18px}
 .lb-modal header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.lb-modal header b{font-size:20px;letter-spacing:4px;color:var(--accent)}
@@ -849,6 +855,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
     <div class="lb-room"><span class="rmk">LOBBY</span><b>大廳</b> · 配對伺服器 <span id="hubNet">連線中…</span></div>
     <label class="hub-nick">暱稱<input type="text" id="hubNick" maxlength="12" placeholder="你的名字" autocomplete="off" spellcheck="false"></label>
     <button class="btn ghost" id="hubFriends" title="好友名單、加好友">👥 好友</button>
+    <button class="btn ghost" id="hubFeedback" title="遇到 bug 或想給建議：直接傳給開發者">⚑ 回報</button>
     <button class="btn ghost" id="hubWh" title="倉庫：編輯 3 組配裝">🗄 倉庫</button>
     <button class="btn ghost icon" id="hubFull" title="全螢幕">⛶</button>
     <button class="btn ghost icon gear" id="hubSettings" title="設定">⚙</button>
@@ -975,9 +982,18 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
     <kbd>F</kbd><span>左手擒拿：貼身一擊斃命，稍遠打到殘血（開鏡中也能用）</span>
     <kbd>Q</kbd><span>切回上一把武器（QC）</span><kbd>R</kbd><span>換彈（子彈打完會自動換）</span><kbd>TAB</kbd><span>計分板</span>
   </div>
-  <div class="row-btns"><button class="btn" id="pResume">繼續遊戲</button><button class="btn ghost" id="pSettings">⚙ 設定</button><button class="btn ghost" id="pLeave">離開對戰 → 回到房間</button></div>
+  <div class="row-btns"><button class="btn" id="pResume">繼續遊戲</button><button class="btn ghost" id="pSettings">⚙ 設定</button><button class="btn ghost" id="pFeedback">⚑ 回報問題</button><button class="btn ghost" id="pLeave">離開對戰 → 回到房間</button></div>
   <div id="pOnline"></div>
   <div id="pMsg" style="margin-top:10px;color:var(--warn);font-size:14px"></div>
+</div></div>
+
+<!-- v68x feedback window (hub ⚑ 回報 / pause 回報問題) -->
+<div id="fbModal"><div class="fbz"><header><b>回報問題 · 建議 FEEDBACK</b><button class="btn ghost" id="fbClose">✕</button></header>
+  <div class="fb-kind" id="fbKind"><button data-v="bug" class="on">🐞 Bug / 問題</button><button data-v="idea">💡 建議</button><button data-v="other">💬 其他</button></div>
+  <textarea id="fbBody" maxlength="2000" spellcheck="false" placeholder="發生了什麼事？在哪張地圖、做了什麼動作之後出現？越詳細越好修。"></textarea>
+  <input type="text" id="fbContact" maxlength="120" autocomplete="off" spellcheck="false" placeholder="聯絡方式（選填：Discord / IG / Email，想收到回覆的話）">
+  <label class="fb-ctx"><input type="checkbox" id="fbCtx" checked> 一起送出遊戲資訊（版本、地圖、模式、瀏覽器、顯示卡、畫質），方便找出問題</label>
+  <div class="fb-foot"><span id="fbMsg"></span><button class="btn" id="fbSend">送出</button></div>
 </div></div>
 
 <div id="warehouse" class="screen"><div class="whz">

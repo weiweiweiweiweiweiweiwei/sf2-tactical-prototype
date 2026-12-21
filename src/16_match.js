@@ -1,4 +1,4 @@
-import { playMode, activeLoadouts, activeQuality, APEX, apexShield, BOT_POOLS, calcDamage, CANNON, CFG, clamp, FrameProfiler, FREEZE_TIME, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, MODES, nextFrame, PART_MULT, pick, POINTS, rand, RoomEnvironment, RULES, setGunSet, Settings, Sky, THREE, TMP_V1, TMP_V2, TMP_V3, WEAPON_DATABASE, WEAPON_DEFS, wrapAngle } from './01_core.js';
+import { playMode, roomBots, activeLoadouts, activeQuality, APEX, apexShield, BOT_POOLS, calcDamage, CANNON, CFG, clamp, FrameProfiler, FREEZE_TIME, gunSetOf, isApexGun, lerp, LOADOUT_KEYS, loadoutDefs, MODES, nextFrame, PART_MULT, pick, POINTS, rand, RoomEnvironment, RULES, setGunSet, Settings, Sky, THREE, TMP_V1, TMP_V2, TMP_V3, WEAPON_DATABASE, WEAPON_DEFS, wrapAngle } from './01_core.js';
 import { CAO } from './03_textures.js';
 import { CharacterMotor, CollisionWorld, PEN, PEN_BODY, PEN_MAX, PEN_PANEL, PEN_PART } from './04_collision.js';
 import { Effects, PhysicsWorld } from './05_physics_fx.js';
@@ -92,7 +92,7 @@ class Match {
     const tg = performance.now(); await ensureGunModels(activeLoadouts(this.gunSet).flatMap((l) => loadoutDefs(this.mode, l))); try { app.makeIcons(); } catch (e) { console.warn('weapon icons', e); } // (v68k their icons, now that their models are in) // v65j only the guns of your three loadouts (F1–F3) if (window.__loadT) window.__loadT['gun models'] = Math.round(performance.now() - tg); // v45 Blender gun models (GLB) must be parsed before the viewmodels are built
     this.weapons = new WeaponSystem(this, loadoutDefs(this.mode, activeLoadouts(this.gunSet)[this.loadoutIndex])); this.weapons.setEnvironment(this.vmEnv || this.scene.environment);
     this.combatants.push(this.player);
-    if (!this.isClient && playMode(this.config).bots) { // v68p only the AI modes bring bots (SF2: 虛擬對戰); the others are people only
+    if (!this.isClient && roomBots(this.config)) { // v68x every mode brings bots unless the room turned AI off (v68p: only 虛擬對戰)
       for (let i = 0; i < this.config.allies - 1; i++) this.bots.push(new Bot(this, 'alpha', i, this.botWeapon()));
       for (let i = 0; i < this.config.enemies; i++) this.bots.push(new Bot(this, 'bravo', i, this.botWeapon()));
     }

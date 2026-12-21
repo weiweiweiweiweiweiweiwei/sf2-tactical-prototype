@@ -268,6 +268,12 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 .lb-lo #lbWarehouse{font-size:13px;padding:5px 10px}.lb-lo #lbLoadoutInfo{width:100%;font-size:13px;color:var(--dim)}.lb-lo #lbMsg{width:100%}
 #lobby .btn.start{width:300px;height:84px;font-size:34px;letter-spacing:4px;background:linear-gradient(180deg,#ffd257,#f39a12);color:#2a1700;border:2px solid #ffe08a;box-shadow:0 0 22px rgba(255,180,40,.35)}
 #lobby .btn.start.wait{background:linear-gradient(180deg,#5a6a7a,#2c3946);color:#cfd8e0;border-color:#7d8d9d;box-shadow:none;font-size:24px}
+#fbModal{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}#fbModal.on{display:flex}
+#fbModal .fbz{width:560px;max-width:94vw;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:14px 18px 16px;display:flex;flex-direction:column;gap:10px}
+#fbModal header{display:flex;justify-content:space-between;align-items:center;font-size:17px}.fb-kind{display:flex;gap:8px}.fb-kind button{flex:1;padding:8px 0;font-size:15px;color:var(--dim);background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);border-radius:4px;cursor:pointer}
+.fb-kind button.on{color:#fff;border-color:var(--accent);background:rgba(255,255,255,.1)}#fbBody{height:150px;resize:vertical;font:15px/1.5 inherit;font-family:inherit;color:#eee;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:8px;outline:none}
+#fbContact{font-size:14px;color:#eee;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:7px 8px;outline:none}#fbBody:focus,#fbContact:focus{border-color:var(--accent)}
+.fb-ctx{font-size:13px;color:var(--dim);display:flex;gap:6px;align-items:center;cursor:pointer}.fb-foot{display:flex;justify-content:space-between;align-items:center;gap:10px}#fbMsg{font-size:14px;color:#ffd27a}#fbMsg.ok{color:#8fe39b}.fb-foot .btn{padding:7px 28px}
 .lb-modal{position:absolute;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}.lb-modal.on{display:flex}
 .lb-modal .mz{display:block;zoom:1;width:1040px;max-height:720px;overflow-y:auto;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:14px 18px 18px}
 .lb-modal header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.lb-modal header b{font-size:20px;letter-spacing:4px;color:var(--accent)}
@@ -849,6 +855,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
     <div class="lb-room"><span class="rmk">LOBBY</span><b>大廳</b> · 配對伺服器 <span id="hubNet">連線中…</span></div>
     <label class="hub-nick">暱稱<input type="text" id="hubNick" maxlength="12" placeholder="你的名字" autocomplete="off" spellcheck="false"></label>
     <button class="btn ghost" id="hubFriends" title="好友名單、加好友">👥 好友</button>
+    <button class="btn ghost" id="hubFeedback" title="遇到 bug 或想給建議：直接傳給開發者">⚑ 回報</button>
     <button class="btn ghost" id="hubWh" title="倉庫：編輯 3 組配裝">🗄 倉庫</button>
     <button class="btn ghost icon" id="hubFull" title="全螢幕">⛶</button>
     <button class="btn ghost icon gear" id="hubSettings" title="設定">⚙</button>
@@ -975,9 +982,18 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
     <kbd>F</kbd><span>左手擒拿：貼身一擊斃命，稍遠打到殘血（開鏡中也能用）</span>
     <kbd>Q</kbd><span>切回上一把武器（QC）</span><kbd>R</kbd><span>換彈（子彈打完會自動換）</span><kbd>TAB</kbd><span>計分板</span>
   </div>
-  <div class="row-btns"><button class="btn" id="pResume">繼續遊戲</button><button class="btn ghost" id="pSettings">⚙ 設定</button><button class="btn ghost" id="pLeave">離開對戰 → 回到房間</button></div>
+  <div class="row-btns"><button class="btn" id="pResume">繼續遊戲</button><button class="btn ghost" id="pSettings">⚙ 設定</button><button class="btn ghost" id="pFeedback">⚑ 回報問題</button><button class="btn ghost" id="pLeave">離開對戰 → 回到房間</button></div>
   <div id="pOnline"></div>
   <div id="pMsg" style="margin-top:10px;color:var(--warn);font-size:14px"></div>
+</div></div>
+
+<!-- v68x feedback window (hub ⚑ 回報 / pause 回報問題) -->
+<div id="fbModal"><div class="fbz"><header><b>回報問題 · 建議 FEEDBACK</b><button class="btn ghost" id="fbClose">✕</button></header>
+  <div class="fb-kind" id="fbKind"><button data-v="bug" class="on">🐞 Bug / 問題</button><button data-v="idea">💡 建議</button><button data-v="other">💬 其他</button></div>
+  <textarea id="fbBody" maxlength="2000" spellcheck="false" placeholder="發生了什麼事？在哪張地圖、做了什麼動作之後出現？越詳細越好修。"></textarea>
+  <input type="text" id="fbContact" maxlength="120" autocomplete="off" spellcheck="false" placeholder="聯絡方式（選填：Discord / IG / Email，想收到回覆的話）">
+  <label class="fb-ctx"><input type="checkbox" id="fbCtx" checked> 一起送出遊戲資訊（版本、地圖、模式、瀏覽器、顯示卡、畫質），方便找出問題</label>
+  <div class="fb-foot"><span id="fbMsg"></span><button class="btn" id="fbSend">送出</button></div>
 </div></div>
 
 <div id="warehouse" class="screen"><div class="whz">
@@ -4636,14 +4652,15 @@ var MODE_TABS = [
   { id: "all", name: "所有模式", en: "ALL" }
 ];
 var PLAY_MODES = {
-  tdm: { name: "團隊死鬥", en: "TEAM DEATHMATCH", tab: "classic", rule: "tdm", bots: false, sf2: "TeamDeathGame", desc: "真人對戰 · 陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝" },
-  rounds: { name: "回合殲滅", en: "ELIMINATION", tab: "classic", rule: "rounds", bots: false, sf2: "RoundTDMGame", desc: "真人對戰 · 陣亡本回合不復活 · 先贏得指定回合數" },
-  relic: { name: "奪取戰", en: "SEIZURE", tab: "classic", rule: "relic", bots: false, sf2: "SeizureGame", desc: "真人對戰 · 藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制" },
-  tower: { name: "佔領模式", en: "CAPTURE", tab: "casual", rule: "tower", bots: false, sf2: "CaptureMode", desc: "真人對戰 · SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖", maps: /* @__PURE__ */ __name((d) => !!(d.objectives && d.objectives.cap), "maps") },
-  dom: { name: "佔領戰", en: "DOMINATION", tab: "casual", rule: "dom", bots: false, sf2: null, desc: "真人對戰 · 按住 E 佔領 A/B/C 三個據點，佔點隨時間得分" },
+  tdm: { name: "團隊死鬥", en: "TEAM DEATHMATCH", tab: "classic", rule: "tdm", bots: false, sf2: "TeamDeathGame", desc: "陣亡後在隊友附近復活 · 先達到目標分數的一隊獲勝" },
+  rounds: { name: "回合殲滅", en: "ELIMINATION", tab: "classic", rule: "rounds", bots: false, sf2: "RoundTDMGame", desc: "陣亡本回合不復活 · 先贏得指定回合數" },
+  relic: { name: "奪取戰", en: "SEIZURE", tab: "classic", rule: "relic", bots: false, sf2: "SeizureGame", desc: "藍隊進攻奪取目標物並運回撤離點，紅隊防守 · 回合制" },
+  tower: { name: "佔領模式", en: "CAPTURE", tab: "casual", rule: "tower", bots: false, sf2: "CaptureMode", desc: "SF2 原版單一據點，佔領方 60 秒倒數 · 只在有據點的地圖", maps: /* @__PURE__ */ __name((d) => !!(d.objectives && d.objectives.cap), "maps") },
+  dom: { name: "佔領戰", en: "DOMINATION", tab: "casual", rule: "dom", bots: false, sf2: null, desc: "按住 E 佔領 A/B/C 三個據點，佔點隨時間得分" },
   ai_tdm: { name: "虛擬對戰", en: "AI TEAM DEATHMATCH", tab: "ai", rule: "tdm", bots: true, sf2: "AITeamDeathGame", desc: "真人 + AI 機器人的團隊死鬥 · 空位由 AI 補滿 · 可調 AI 難易度" }
 };
 var playMode = /* @__PURE__ */ __name((L) => PLAY_MODES[L && L.pm] || PLAY_MODES.ai_tdm, "playMode");
+var roomBots = /* @__PURE__ */ __name((L) => !(L && L.ai === false), "roomBots");
 var modeMaps = /* @__PURE__ */ __name((pm, maps) => {
   const f = (PLAY_MODES[pm] || PLAY_MODES.ai_tdm).maps;
   return maps.map((d, i) => i).filter((i) => !f || f(maps[i]));
@@ -28647,7 +28664,7 @@ var Match = class _Match {
     this.weapons = new WeaponSystem(this, loadoutDefs(this.mode, activeLoadouts(this.gunSet)[this.loadoutIndex]));
     this.weapons.setEnvironment(this.vmEnv || this.scene.environment);
     this.combatants.push(this.player);
-    if (!this.isClient && playMode(this.config).bots) {
+    if (!this.isClient && roomBots(this.config)) {
       for (let i = 0; i < this.config.allies - 1; i++) this.bots.push(new Bot(this, "alpha", i, this.botWeapon()));
       for (let i = 0; i < this.config.enemies; i++) this.bots.push(new Bot(this, "bravo", i, this.botWeapon()));
     }
@@ -31905,7 +31922,7 @@ var validPw = /* @__PURE__ */ __name((p) => /^\d{4}$/.test(String(p ?? "")) ? St
 var ROOM_ST = { room: "", ready: "已準備", armory: "備戰中", loading: "載入中", playing: "對戰中", ended: "結算中" };
 function roomCfgOut() {
   const L = Settings.data.lobby;
-  return { map: L.map, mode: L.mode, pm: L.pm, rule: L.rule, difficulty: L.difficulty, allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
+  return { map: L.map, mode: L.mode, pm: L.pm, rule: L.rule, difficulty: L.difficulty, ai: roomBots(L), allies: L.allies, enemies: L.enemies, opts: L.opts, ruleCfg: { [L.rule]: L.ruleCfg[L.rule] || RULES[L.rule].def } };
 }
 __name(roomCfgOut, "roomCfgOut");
 function roomCfgSafe(c) {
@@ -31917,6 +31934,7 @@ function roomCfgSafe(c) {
     mode: Object.prototype.hasOwnProperty.call(MODES, c.mode) ? c.mode : "general",
     rule,
     difficulty: clamp(c.difficulty | 0, 0, DIFFICULTY.length - 1),
+    ai: c.ai !== false,
     allies: clamp(c.allies | 0, 1, 12),
     enemies: clamp(c.enemies | 0, 1, 12),
     opts: { pickup: !(c.opts && c.opts.pickup === false), killcam: !(c.opts && c.opts.killcam === false), ff: !!(c.opts && c.opts.ff), dmg: c.opts && c.opts.dmg === "apex" ? "apex" : "sf2", guns: c.opts && c.opts.guns === "apex" ? "apex" : "sf2" },
@@ -32097,7 +32115,7 @@ var RoomHost = class extends RoomSession {
         this.t.send(from, { k: "rreject", why: `房間已滿（最多 ${ONLINE.maxPlayers} 人）` });
         return;
       }
-      const L = Settings.data.lobby, pvp = !playMode(L).bots;
+      const L = Settings.data.lobby, pvp = !roomBots(L);
       let team = d.team === "alpha" || d.team === "bravo" ? d.team : pvp ? this.humans("alpha").length <= this.humans("bravo").length ? "alpha" : "bravo" : this.humans("alpha").length < Math.max(2, L.allies) ? "alpha" : "bravo";
       if (pvp && !this.hasSlot(team)) team = team === "alpha" ? "bravo" : "alpha";
       if (pvp && !this.hasSlot(team)) {
@@ -32144,7 +32162,7 @@ var RoomHost = class extends RoomSession {
   // a free slot on that team? (AI modes: always — a person takes a bot's place)
   hasSlot(team) {
     const L = Settings.data.lobby;
-    return !!playMode(L).bots || this.humans(team).length < (team === "alpha" ? L.allies : L.enemies);
+    return roomBots(L) || this.humans(team).length < (team === "alpha" ? L.allies : L.enemies);
   }
   _state() {
     return { code: this.code, phase: this.phase, cfg: roomCfgOut(), mcfg: this.mcfg, members: this.members, pub: this.pub, lock: !!this.pw, pw: this.pw };
@@ -32654,6 +32672,119 @@ var PlayStats = class {
     });
   }
 };
+var FB_URL = "https://xdacaaxopfntdwpvrdky.supabase.co/functions/v1/sf2-feedback";
+var Feedback = class {
+  static {
+    __name(this, "Feedback");
+  }
+  constructor(app) {
+    this.app = app;
+    this.kind = "bug";
+    const $ = /* @__PURE__ */ __name((id) => document.getElementById(id), "$");
+    this.$ = $;
+    $("fbClose").onclick = () => this.close();
+    $("fbModal").onclick = (e) => {
+      if (e.target === $("fbModal")) this.close();
+    };
+    $("fbModal").addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.close();
+      } else if (e.key === "Enter" && e.ctrlKey) this.send();
+    });
+    $("fbModal").addEventListener("keyup", (e) => e.stopPropagation());
+    $("fbKind").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        this.kind = b.dataset.v;
+        this.mark();
+      };
+    });
+    $("fbSend").onclick = () => this.send();
+  }
+  mark() {
+    this.$("fbKind").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === this.kind));
+  }
+  open() {
+    const $ = this.$;
+    if (document.pointerLockElement) document.exitPointerLock();
+    $("fbMsg").textContent = "";
+    $("fbMsg").className = "";
+    $("fbSend").disabled = false;
+    this.mark();
+    $("fbModal").classList.add("on");
+    setTimeout(() => $("fbBody").focus(), 30);
+  }
+  close() {
+    this.$("fbModal").classList.remove("on");
+  }
+  get isOpen() {
+    return this.$("fbModal").classList.contains("on");
+  }
+  _ctx() {
+    const a = this.app, m = a.match, L = Settings.data.lobby, ua = navigator.userAgent;
+    let build = "";
+    try {
+      build = new Date(document.lastModified).toISOString().slice(0, 16);
+    } catch (e) {
+    }
+    return {
+      build,
+      where: location.protocol === "file:" ? "file" : location.hostname,
+      desktop: /Electron\//.test(ua),
+      state: m ? a.state : a.room ? "room" : "hub",
+      map: m && m.def ? m.def.id : "",
+      mode: m && m.config && m.config.pm || L.pm || "",
+      net: a.room ? a.room.role : "solo",
+      bots: m ? m.bots.length : "",
+      ua: ua.slice(0, 200),
+      gpu: a.gpuName || "",
+      quality: Settings.data.quality,
+      screen: `${screen.width}x${screen.height}@${devicePixelRatio}`,
+      lang: navigator.language
+    };
+  }
+  async send() {
+    const $ = this.$, body = $("fbBody").value.trim(), msg = $("fbMsg");
+    if (!body) {
+      msg.textContent = "請先寫下想回報的內容";
+      $("fbBody").focus();
+      return;
+    }
+    $("fbSend").disabled = true;
+    msg.className = "";
+    msg.textContent = "送出中…";
+    const st = this.app.stats;
+    let cid = st && st.cid;
+    if (!cid) try {
+      cid = localStorage.getItem(CID_KEY);
+      if (!cid) {
+        cid = crypto.randomUUID();
+        localStorage.setItem(CID_KEY, cid);
+      }
+    } catch (e) {
+      cid = "nostore";
+    }
+    try {
+      const r = await fetch(FB_URL, {
+        method: "POST",
+        headers: { apikey: STATS_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: this.kind, body, contact: $("fbContact").value.trim(), nick: Settings.data.nick || "", cid, sid: st && st.sid, ctx: $("fbCtx").checked ? this._ctx() : null })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.message || `HTTP ${r.status}`);
+      msg.className = "ok";
+      msg.textContent = "已送出，謝謝你的回報！";
+      $("fbBody").value = "";
+      setTimeout(() => {
+        if (msg.className === "ok") this.close();
+      }, 1600);
+    } catch (e) {
+      msg.textContent = "送出失敗：" + (e.message || e) + "（檢查網路後再試一次）";
+    }
+    $("fbSend").disabled = false;
+  }
+};
 
 // src/17_app.js
 var App = class {
@@ -32725,6 +32856,7 @@ var App = class {
     this.onResize();
     this.igpuTip();
     this.stats = new PlayStats(this);
+    this.feedback = new Feedback(this);
     this.$("optGpu").textContent = this.gpuName + (this.gpuIntegrated ? "（內顯）" : "");
     addEventListener("resize", () => this.onResize());
     addEventListener("beforeunload", (e) => {
@@ -32853,6 +32985,7 @@ var App = class {
     $("hubJoinGo").onclick = () => this.joinRoom(code.value);
     $("hubJoinGo").disabled = true;
     $("hubWh").onclick = () => this.openWarehouse();
+    $("hubFeedback").onclick = () => this.feedback.open();
     $("hubSettings").onclick = () => this.openSettings();
     $("hubFull").onclick = () => this.toggleFullscreen();
     this.dir.onChange = (rooms) => this.renderRooms(rooms);
@@ -33040,7 +33173,7 @@ var App = class {
         this.renderModeSelect();
       };
     });
-    $("hmList").innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? "on" : ""}"><b>${m.name}</b><small>${m.en}</small><em class="${m.bots ? "ai" : ""}">${m.bots ? "AI 機器人" : "真人對戰"}</em></button>`).join("");
+    $("hmList").innerHTML = list.map(([k, m]) => `<button data-k="${k}" class="${k === this.hmPick ? "on" : ""}"><b>${m.name}</b><small>${m.en}</small><em class="ai">可加 AI</em></button>`).join("");
     $("hmList").querySelectorAll("button").forEach((b) => {
       b.onclick = () => {
         this.audio.uiClick();
@@ -33055,7 +33188,7 @@ var App = class {
     const M = PLAY_MODES[this.hmPick], maps = modeMaps(this.hmPick, MAPS);
     $("hmName").textContent = M.name;
     $("hmEn").textContent = M.en + (M.sf2 ? " · SF2 " + M.sf2 : "");
-    $("hmDesc").textContent = M.desc + (M.bots ? "" : "。這個模式沒有 AI：需要朋友（或房間列表上的玩家）加入對面的隊伍。");
+    $("hmDesc").textContent = M.desc + "。房間裡可以開關 AI 機器人和選難易度。";
     $("hmMaps").innerHTML = `<b>可玩地圖 ${maps.length} 張</b>${maps.map((i) => esc(MAPS[i].name)).join("、")}`;
   }
   createFromModeSelect() {
@@ -33208,7 +33341,7 @@ var App = class {
     if (next && next.id === old.myId) {
       const c = old.cfg, L = Settings.data.lobby;
       if (c) {
-        Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies });
+        Object.assign(L, { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, difficulty: c.difficulty, ai: c.ai, allies: c.allies, enemies: c.enemies });
         L.ruleCfg[c.rule] = Object.assign({}, c.ruleCfg[c.rule]);
         Settings.save();
       }
@@ -33917,7 +34050,7 @@ var App = class {
       b.classList.toggle("on", i === L.map);
       b.style.display = okMaps.includes(i) ? "" : "none";
     });
-    $("lobby").classList.toggle("pvp", !PM.bots);
+    $("lobby").classList.toggle("pvp", !roomBots(L));
     const mark = /* @__PURE__ */ __name((id, val) => [...$(id).children].forEach((b) => b.classList.toggle("on", String(b.dataset.v) === String(val))), "mark");
     mark("lbLoadout", L.loadout);
     const rc = L.ruleCfg[L.rule] || (L.ruleCfg[L.rule] = Object.assign({}, R.def)), roundsLike = R.timeUnit === "sec";
@@ -33959,19 +34092,30 @@ var App = class {
         this.refreshLobby();
       }
     }, L.mode);
-    this._dd("ddRule", "模式", PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, `${m.name}${m.bots ? " · AI" : ""}`]), (v) => {
+    this._dd("ddRule", "模式", PM.name, Object.entries(PLAY_MODES).map(([k, m]) => [k, m.name]), (v) => {
       if (!host()) return;
       this.setPlayMode(v);
       this.refreshLobby();
       this.warm(Settings.data.lobby.map);
     }, L.pm);
-    if (PM.bots) this._dd("ddDiff", "AI 難易度", DIFFICULTY[L.difficulty].name, DIFFICULTY.map((d, i) => [i, d.name]), (v) => {
-      if (host()) {
-        L.difficulty = +v;
+    this._dd(
+      "ddDiff",
+      "AI 機器人",
+      roomBots(L) ? DIFFICULTY[L.difficulty].name : "關閉（真人對戰）",
+      [[-1, "關閉（真人對戰）"], ...DIFFICULTY.map((d, i) => [i, d.name])],
+      (v) => {
+        if (!host()) return;
+        v = +v;
+        if (v < 0) L.ai = false;
+        else {
+          L.ai = true;
+          L.difficulty = v;
+        }
+        Settings.save();
         this.refreshLobby();
-      }
-    }, L.difficulty);
-    else this._dd("ddDiff", "AI", "無 AI（真人對戰）", null, () => this.roomToast("這個模式沒有 AI 機器人：要和 AI 打，建立房間時選「AI 模式 → 虛擬對戰」"));
+      },
+      roomBots(L) ? L.difficulty : -1
+    );
     $("lbAllies").textContent = L.allies;
     $("lbEnemies").textContent = L.enemies;
     this._dd("ddOpts", "進階", "設置", null, () => {
@@ -34078,7 +34222,7 @@ var App = class {
   renderTeams(L) {
     const $ = this.$, r = this.room, myId = r ? r.myId : "me";
     const members = r ? r.members : [{ id: "me", name: Settings.data.nick || "YOU", team: "alpha", host: true, st: "room", order: 0 }];
-    const canSwitch = !!r && r.role === "guest" && r.entered && r.phase === "room", pvp = !playMode(L).bots;
+    const canSwitch = !!r && r.role === "guest" && r.entered && r.phase === "room", pvp = !roomBots(L);
     for (const [team, list, size, lbl, sw] of [["alpha", "lbListA", L.allies, "lbAllyLbl", "lbJoinA"], ["bravo", "lbListB", L.enemies, "lbEnemyLbl", "lbJoinB"]]) {
       const hs = members.filter((m) => m.team === team).sort((a, b) => a.order - b.order), n = Math.max(size, hs.length), ol = $(list), names = BOT_NAMES[team];
       ol.innerHTML = "";
@@ -34515,6 +34659,7 @@ var App = class {
       }, 600);
     };
     $("pSettings").onclick = () => this.openSettings();
+    $("pFeedback").onclick = () => this.feedback.open();
     $("pLeave").onclick = () => {
       this.audio.uiClick();
       this.returnToLobby();

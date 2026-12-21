@@ -17,6 +17,7 @@ import { launchBrowser, routeCdn } from './pw.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); if (i < 0) return d; const v = process.argv[i + 1]; return !v || v.startsWith('--') ? true : v; };
+const PM = arg('pm', 'ai_tdm');
 const SECONDS = +arg('seconds', 10), QUALITY = arg('quality', 'high'), FILE = arg('file', 'index.html'), SHOT = arg('shot', false), HEADED = !!arg('headed', false);
 // v24 profiling options: --size 1920x1080 · --novsync (true frame cost, no 60 Hz cap) · --bots 12 (per team) · --audio (run the audio engine too)
 const [VW, VH] = String(arg('size', '1280x720')).split('x').map(Number), NOVSYNC = !!arg('novsync', false), BOTS = +arg('bots', 5), AUDIO = !!arg('audio', false);
@@ -69,16 +70,16 @@ for (const map of MAPS) {
   try {
     await page.goto(base + encodeURI(FILE) + '?check=' + Date.now(), { waitUntil: 'load', timeout: 60000 });
     await page.waitForFunction(() => window.app && window.SF2, null, { timeout: 60000 });
-    await page.evaluate(async ({ map, quality, bots, audio, nopace }) => {
+    await page.evaluate(async ({ map, quality, bots, audio, nopace, PM }) => {
       const S = window.SF2.Settings.data; S.quality = quality; S.showFps = true;
-      Object.assign(S.lobby, { map, rule: 'tdm', allies: bots, enemies: bots });
+      Object.assign(S.lobby, { map, pm: PM, rule: PM === 'ai_tdm' ? 'tdm' : PM, allies: bots, enemies: bots }); // --pm tdm|rounds|relic|tower|dom|ai_tdm (v68x)
       if (audio) window.app.audio.init();
       if (nopace) window.__noPace = true;
       await window.app.startMatch();
       if (!window.app.match || !window.app.match.running) throw new Error('match did not start');
       window.app.state = 'playing'; window.__stats = { frames: 0, seconds: 0 };
       window.__audio0 = audio ? { n: window.app.audio.nodesMade, t: performance.now() } : null;
-    }, { map, quality: QUALITY, bots: BOTS, audio: AUDIO, nopace: NOPACE });
+    }, { map, quality: QUALITY, bots: BOTS, audio: AUDIO, nopace: NOPACE, PM });
     await page.waitForTimeout(SECONDS * 1000);
     r = await page.evaluate(() => {
       const m = window.app.match;
@@ -86,7 +87,7 @@ for (const map of MAPS) {
       const d = (window.__stats.dts || []).slice().sort((a, b) => a - b), q = (x) => d.length ? +d[Math.min(d.length - 1, Math.floor(x * d.length))].toFixed(1) : 0;
       const A = window.__audio0, nodesPerSec = A ? Math.round((window.app.audio.nodesMade - A.n) / ((performance.now() - A.t) / 1000)) : null;
       const frames = { p50: q(0.5), p95: q(0.95), p99: q(0.99), max: d.length ? +d[d.length - 1].toFixed(1) : 0, over33: d.filter((x) => x > 33.4).length, n: d.length };
-      return { frames, prof: m.prof ? m.prof.snapshot() : {}, nodesPerSec, id: m.def.id, stats: window.__stats, debug: window.__debug || {}, kills: m.combatants.reduce((a, c) => a + c.kills, 0), gpu: window.SF2.Settings.data.gpu,
+      return { frames, prof: m.prof ? m.prof.snapshot() : {}, nodesPerSec, id: m.def.id, stats: window.__stats, debug: window.__debug || {}, kills: m.combatants.reduce((a, c) => a + c.kills, 0) + '/' + m.bots.length + 'bots', gpu: window.SF2.Settings.data.gpu,
         calls, tris };
     });
     if (SHOT) await page.waitForFunction(() => window.app.match.phase === 'live' && !document.querySelector('#freeze.on'), null, { timeout: 20000 }).then(() => page.waitForTimeout(600)).catch(() => {});
