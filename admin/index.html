@@ -9,28 +9,51 @@
      functions sf2_admin_* (supabase/v68x_feedback_admin.sql), which answer only logins listed in sf2_admins. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
 <style>
-:root{--page:#0b0b0b;--surf:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--s1:#338ced;--good:#0aac23;--warn:#fbb315;--crit:#dc3c3d;--line:#2a2a2a}
-[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif}
-header.top{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--page);z-index:5}
-header.top h1{font-size:17px;margin:0}header.top .sp{flex:1}#upd{color:var(--ink2);font-size:12px}
-button,select,input,textarea{font:inherit;color:var(--ink)}button{background:#262626;border:1px solid #3a3a3a;border-radius:5px;padding:5px 12px;cursor:pointer}button:hover{border-color:var(--s1)}button.pri{background:var(--s1);border-color:var(--s1);color:#fff}
-input,select,textarea{background:#111;border:1px solid #3a3a3a;border-radius:5px;padding:6px 8px}
-nav.tabs{display:flex;gap:4px;padding:10px 20px 0;flex-wrap:wrap}nav.tabs button{border-radius:5px 5px 0 0;border-bottom:none;background:transparent;color:var(--ink2)}nav.tabs button.on{background:var(--surf);color:var(--ink);border-color:var(--line)}
-main{padding:0 20px 40px}section.tab{display:none;background:var(--surf);border:1px solid var(--line);border-radius:0 6px 6px 6px;padding:16px}section.tab.on{display:block}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:16px}.tile{background:#111;border:1px solid var(--line);border-radius:6px;padding:10px 12px}.tile b{display:block;font-size:26px;font-weight:600}.tile span{color:var(--ink2);font-size:12px}
-h3{font-size:15px;margin:18px 0 8px}h3 small{color:var(--ink2);font-weight:400;margin-left:8px}
-.card{background:#111;border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:12px;overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--grid);white-space:nowrap}th{color:var(--ink2);font-weight:500;position:sticky;top:0;background:#111}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+:root{--page:#0b0b0b;--surf:#191919;--in:#111;--ink:#f2f2f2;--ink2:#bdbdbd;--grid:#303030;--s1:#338ced;--link:#7db8f7;--good:#3fce58;--warn:#fbb315;--crit:#dc3c3d;--down:#ff8d8d;--line:#333}
+[hidden]{display:none!important}*{box-sizing:border-box}html{scrollbar-color:#555 #151515}body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif}
+button,select,input,textarea{font:inherit;color:var(--ink)}button{background:#262626;border:1px solid #444;border-radius:5px;padding:5px 12px;cursor:pointer}button:hover:not(:disabled){border-color:var(--s1)}button:disabled{opacity:.45;cursor:default}button.pri{background:#1f6fc9;border-color:#1f6fc9;color:#fff}
+:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+input,select,textarea{background:var(--in);border:1px solid #444;border-radius:5px;padding:6px 8px}
+.bar{position:sticky;top:0;z-index:10;background:var(--page);border-bottom:1px solid var(--line)}
+header.top{display:flex;align-items:center;gap:8px 16px;padding:12px 20px 6px;flex-wrap:wrap}header.top h1{font-size:18px;margin:0}header.top .sp{flex:1}
+nav.tabs{display:flex;gap:4px;padding:0 20px;overflow-x:auto;scrollbar-width:none}nav.tabs button{flex:none;border:0;border-bottom:3px solid transparent;border-radius:5px 5px 0 0;background:transparent;color:var(--ink2);padding:8px 14px}nav.tabs button:hover{color:var(--ink);background:#1a1a1a}
+nav.tabs button.on{color:#fff;font-weight:600;background:#16304d;border-bottom-color:var(--s1)}
+.badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:var(--crit);color:#fff;font-size:13px;font-weight:600;text-align:center;line-height:20px}
+main{padding:16px 20px 40px;max-width:1680px;margin:0 auto}section.tab{display:none}section.tab.on{display:block}
+.muted{color:var(--ink2)}.note{color:var(--ink2);font-size:13px;margin:0 0 12px}
+h3{font-size:16px;margin:24px 0 8px;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap}h3 small{color:var(--ink2);font-weight:400;font-size:13px}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:8px;padding:14px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.kpi{background:var(--surf);border:1px solid var(--line);border-radius:8px;padding:14px 16px}.kpi .l{font-size:14px;color:var(--ink)}.kpi b{display:block;font-size:40px;line-height:1.15;font-weight:600;margin:2px 0 4px}.kpi .s{font-size:13px;color:var(--ink2)}.kpi.alert{border-color:var(--crit)}.kpi.alert b{display:table;background:var(--crit);color:#fff;border-radius:8px;padding:0 12px}
+button.kpi{text-align:left;font:inherit}
+.up{color:var(--good)}.down{color:var(--down)}
+.strip{display:grid;grid-template-columns:repeat(8,1fr);margin-top:12px;background:var(--surf);border:1px solid var(--line);border-radius:8px;overflow:hidden}.strip div{padding:10px 12px;border-right:1px solid var(--line);font-size:13px;color:var(--ink2)}.strip div:last-child{border-right:0}.strip b{display:block;color:var(--ink);font-size:15px;font-weight:600}.strip span{display:block}
+.funnel{display:grid;grid-template-columns:3fr 2fr;gap:24px;align-items:center}.fstep{display:grid;grid-template-columns:76px 1fr 190px;gap:10px;align-items:center;margin:8px 0}.fstep .t{height:26px;background:#252525;border-radius:4px}.fstep .t i{display:block;height:100%;background:var(--s1);border-radius:4px;min-width:2px}.fstep b{font-size:17px}.fstep .s{font-size:13px;color:var(--ink2)}
+.rates{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.rates b{display:block;font-size:22px;font-weight:600}.rates span{display:block;font-size:13px;color:var(--ink2)}
+.sx{overflow-x:auto}svg{display:block}svg text{fill:var(--ink2);font-size:13px}svg text.v{fill:var(--ink)}
+.dist{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}.dist .card{grid-column:span 2;display:flex;flex-direction:column}.dist .card.w3{grid-column:span 3}.dist h4,.devs h4{margin:0;font-size:15px}.den{font-size:13px;color:var(--ink2);margin-bottom:8px}
+.devs{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.devs .card{display:flex;flex-direction:column}.devs .span{grid-column:span 2}
+.rows{overflow-y:auto;max-height:204px;padding-right:4px}
+.hbar{display:grid;grid-template-columns:minmax(84px,36%) 1fr 92px;gap:8px;align-items:center;font-size:13px;height:29px}.hbar .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .b{height:13px;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}.hbar .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.hbar.o .b{background:#777}.more{align-self:flex-start;margin-top:8px;font-size:13px;padding:3px 10px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.tools input[type=search]{width:240px;max-width:100%}.tools .sp{flex:1}
+.tw{overflow:auto;max-height:calc(100vh - 250px);min-height:200px;border:1px solid var(--line);border-radius:8px;background:var(--surf)}.tw.auto{min-height:0}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--grid);white-space:nowrap}th{color:var(--ink);font-weight:600;position:sticky;top:0;background:#242424;z-index:2}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--surf);z-index:1;border-right:1px solid var(--line)}th:first-child{z-index:3;background:#242424}tbody tr:hover td{background:#222b35}
+th button{all:unset;cursor:pointer;font-weight:600}th button:hover{color:var(--link)}th button:focus-visible{outline:2px solid var(--link)}
+.id{all:unset;cursor:pointer;font-family:Consolas,monospace;color:var(--link);border-bottom:1px dotted var(--link)}.id:focus-visible{outline:2px solid var(--link)}[data-tip]{cursor:help}button[data-tip]{cursor:pointer}
+.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;font-size:13px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:6px}
-.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
-.hbar{display:grid;grid-template-columns:minmax(90px,38%) 1fr 44px;gap:8px;align-items:center;font-size:13px;margin:3px 0}.hbar .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.hbar .b{height:12px;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}.hbar .v{text-align:right;color:var(--ink2);font-variant-numeric:tabular-nums}
-#tip{position:fixed;pointer-events:none;background:#000;border:1px solid #444;border-radius:5px;padding:6px 9px;font-size:12px;display:none;z-index:20;white-space:nowrap}
-.fb{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:10px;background:#111}.fb.done{opacity:.55}.fb .h{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--ink2);font-size:12px}.fb .h b{color:var(--ink);font-size:14px}
-.fb .body{white-space:pre-wrap;margin:8px 0;font-size:14px}.fb .ctx{font-size:11px;color:var(--ink2);word-break:break-all}.fb .act{display:flex;gap:8px;margin-top:8px;align-items:center}.fb .act input{flex:1}
-.tag{border-radius:4px;padding:1px 7px;font-size:12px;color:#0b0b0b}.tag.bug{background:var(--crit);color:#fff}.tag.idea{background:var(--s1);color:#fff}.tag.other{background:#9c9c9c}
+#tip{position:fixed;pointer-events:none;background:#000;border:1px solid #666;border-radius:5px;padding:6px 9px;font-size:13px;display:none;z-index:20;max-width:min(420px,90vw);white-space:pre-line}
+.seg{display:flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:5px 0 0 5px;margin:0}.seg button:last-child{border-radius:0 5px 5px 0}.seg button.on{background:#16304d;border-color:var(--s1);z-index:1;font-weight:600}
+.fb{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:10px;background:var(--surf)}.fb.done{border-style:dashed}.fb .h{display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;color:var(--ink2);font-size:13px}.fb .h b{color:var(--ink);font-size:14px}
+.fb .body{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;font-size:15px}.fb .ctx{font-size:13px;color:var(--ink2);overflow-wrap:anywhere}.fb .act{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}.fb .act input{flex:1;min-width:180px}
+.tag{border-radius:4px;padding:1px 7px;font-size:13px}.tag.bug{background:#b52a2b;color:#fff}.tag.idea{background:#1f6fc9;color:#fff}.tag.other{background:#bdbdbd;color:#0b0b0b}
 #login{max-width:340px;margin:12vh auto;background:var(--surf);border:1px solid var(--line);border-radius:8px;padding:22px;display:flex;flex-direction:column;gap:10px}#login h2{margin:0 0 4px;font-size:18px}#lmsg{color:var(--warn);font-size:13px;min-height:18px}
-.muted{color:var(--ink2)}.set label{display:block;margin:12px 0 4px;color:var(--ink2)}.set input[type=text],.set input[type=password]{width:min(420px,100%)}
-svg text{fill:var(--ink2);font-size:11px}
+.setg{display:grid;grid-template-columns:3fr 2fr;gap:16px;align-items:start}.setg label{display:block;margin:16px 0 4px}.setg input[type=text],.setg input[type=password]{width:100%}.setg h4{margin:0 0 8px;font-size:16px}.setg a{color:var(--link)}
+.savebar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}#sdirty{color:var(--warn)}
+.stat{display:grid;grid-template-columns:120px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--grid)}.stat:last-child{border:0}.stat>span:first-child{color:var(--ink2)}.stat>span:last-child{overflow-wrap:anywhere}
+@media(max-width:1200px){.strip{grid-template-columns:repeat(4,1fr)}.strip div:nth-child(4){border-right:0}.strip div:nth-child(-n+4){border-bottom:1px solid var(--line)}.devs{grid-template-columns:repeat(2,1fr)}.funnel{grid-template-columns:1fr}}
+@media(max-width:1000px){.dist .card,.dist .card.w3{grid-column:span 3}.dist .card:last-child{grid-column:span 6}}
+@media(max-width:700px){main{padding:12px 12px 32px}header.top{padding:10px 12px 4px;gap:6px 10px}nav.tabs{padding:0 8px}.kpis,.strip{grid-template-columns:repeat(2,1fr)}.strip div{border-bottom:1px solid var(--line)}.strip div:nth-child(2n){border-right:0}.strip div:nth-last-child(-n+2){border-bottom:0}.kpi{padding:10px 12px}.kpi b{font-size:32px}.dist,.devs,.setg{grid-template-columns:minmax(0,1fr)}.dist .card,.dist .card.w3,.dist .card:last-child,.devs .span{grid-column:auto}.fstep{grid-template-columns:64px 1fr;gap:4px 10px}.fstep>span:last-child{grid-column:2}.tw{max-height:70vh}.tools input[type=search]{width:100%}}
 </style>
 </head>
 <body>
@@ -42,50 +65,72 @@ svg text{fill:var(--ink2);font-size:11px}
   <button class="pri" id="lgo">登入</button><div id="lmsg"></div>
 </div>
 <div id="app" hidden>
-<header class="top"><h1>SF2 Tactical 後台</h1><span id="onl" class="muted"></span><span class="sp"></span>
-  <select id="days"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option><option value="365">近一年</option></select>
-  <span id="upd"></span><button id="refresh">重新整理</button><button id="out">登出</button></header>
-<nav class="tabs" id="tabs"><button data-t="ov" class="on">總覽</button><button data-t="fb">回報 <span id="fbn"></span></button><button data-t="pp">玩家</button><button data-t="mt">場次</button><button data-t="ss">上線紀錄</button><button data-t="dv">裝置 / 來源</button><button data-t="st">通知設定</button></nav>
+<div class="bar"><header class="top"><h1>SF2 Tactical 後台</h1><span id="onl" class="muted"></span><span class="sp"></span>
+  <label>期間 <select id="days"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option><option value="365">近一年</option></select></label>
+  <span id="upd" class="muted"></span><button id="refresh">重新整理</button><button id="out">登出</button></header>
+<nav class="tabs" id="tabs"><button data-t="ov" class="on" aria-current="page">總覽</button><button data-t="fb">回報 <span id="fbn" class="badge" hidden></span></button><button data-t="pp">玩家</button><button data-t="mt">場次</button><button data-t="ss">上線紀錄</button><button data-t="dv">裝置 / 來源</button><button data-t="st">通知設定 <span id="stn" class="badge" hidden>未儲存</span></button></nav></div>
 <main>
 <section class="tab on" id="t-ov">
-  <div class="tiles" id="tiles"></div>
-  <h3>現在在線 <small>最近 3 分鐘內有心跳</small></h3><div class="card" id="online"></div>
-  <h3>每天 <small id="dailyLbl"></small> <select id="dmetric"><option value="people">玩家人數</option><option value="sessions">開啟次數</option><option value="matches">場次</option><option value="minutes">遊玩分鐘</option></select></h3>
-  <div class="card" id="daily"></div>
-  <h3>什麼時候有人上線 <small>開啟遊戲的次數 · 台灣時間 · 星期 × 小時</small></h3><div class="card" id="heat"></div>
-  <div class="grid2"><div><h3>模式</h3><div class="card" id="g-mode"></div></div><div><h3>地圖</h3><div class="card" id="g-map"></div></div>
-  <div><h3>單人 / 房主 / 加入</h3><div class="card" id="g-net"></div></div><div><h3>結果</h3><div class="card" id="g-res"></div></div><div><h3>AI 難易度 <small>有 AI 的場次</small></h3><div class="card" id="g-diff"></div></div></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="strip" id="strip"></div>
+  <p class="note" id="scope" style="margin-top:8px"></p>
+  <h3>從開啟到打完 <small id="funLbl"></small></h3><div class="card" id="funnel"></div>
+  <h3>現在在線 <small id="onLbl"></small></h3><div id="online"></div>
+  <h3>每天 <select id="dmetric" aria-label="每天圖表的數字"><option value="people">玩家人數</option><option value="sessions">開啟次數</option><option value="matches">場次</option><option value="minutes">遊玩分鐘</option></select> <small id="dailyLbl"></small></h3>
+  <div class="card"><div class="sx" id="daily"></div></div>
+  <h3>什麼時候有人上線 <small id="heatLbl"></small></h3><div class="card" id="heat"></div>
+  <h3>場次分布 <small id="distLbl"></small></h3>
+  <div class="dist"><div class="card" id="g-mode"></div><div class="card" id="g-map"></div><div class="card" id="g-net"></div><div class="card w3" id="g-res"></div><div class="card w3" id="g-diff"></div></div>
 </section>
-<section class="tab" id="t-fb"><div class="muted" id="fbhint" style="margin-bottom:10px"></div><div id="fblist"></div></section>
-<section class="tab" id="t-pp"><div class="muted" style="margin-bottom:8px">同一個瀏覽器 = 同一個人（匿名 ID 前 8 碼）。</div><div class="card" id="people"></div></section>
-<section class="tab" id="t-mt"><div class="muted" style="margin-bottom:8px">最近 300 場。結果空白 = 關掉分頁或離開時沒有結算。</div><div class="card" id="matches"></div></section>
-<section class="tab" id="t-ss"><div class="muted" style="margin-bottom:8px">最近 200 次開啟遊戲。</div><div class="card" id="sessions"></div></section>
-<section class="tab" id="t-dv"><div class="grid2">
-  <div><h3>桌面版 / 網頁版 <small>人數</small></h3><div class="card" id="g-desk"></div></div><div><h3>瀏覽器 <small>人數</small></h3><div class="card" id="g-br"></div></div>
-  <div><h3>作業系統 <small>人數</small></h3><div class="card" id="g-os"></div></div><div><h3>顯示卡 <small>人數 · 前 15</small></h3><div class="card" id="g-gpu"></div></div>
-  <div><h3>畫質設定 <small>開啟次數</small></h3><div class="card" id="g-q"></div></div><div><h3>螢幕 <small>人數 · 前 10</small></h3><div class="card" id="g-scr"></div></div>
-  <div><h3>從哪裡來 <small>開啟次數</small></h3><div class="card" id="g-ref"></div></div><div><h3>時區 <small>人數</small></h3><div class="card" id="g-tz"></div></div>
+<section class="tab" id="t-fb"><div class="tools"><div class="seg" id="fbseg"></div><label>類型 <select id="fbkind"><option value="">全部類型</option><option value="bug">Bug</option><option value="idea">建議</option><option value="other">其他</option></select></label><span class="muted" id="fbhint"></span></div><div id="fblist"></div></section>
+<section class="tab" id="t-pp"><p class="note">全部玩家，不受上方期間影響。同一個瀏覽器 = 同一個人（匿名 ID 前 8 碼）。</p><div id="people"></div></section>
+<section class="tab" id="t-mt"><p class="note">最近 300 場，不受上方期間影響。結果「未結算」= 關掉分頁或離開時沒有結算。</p><div id="matches"></div></section>
+<section class="tab" id="t-ss"><p class="note">最近 200 次開啟遊戲，不受上方期間影響。</p><div id="sessions"></div></section>
+<section class="tab" id="t-dv"><p class="note" id="devNote"></p><div id="refLine" class="card" style="margin-bottom:12px" hidden></div>
+  <div class="devs"><div class="card" id="g-desk"></div><div class="card" id="g-br"></div><div class="card" id="g-os"></div><div class="card" id="g-q"></div><div class="card span" id="g-gpu"></div><div class="card" id="g-scr"></div><div class="card" id="g-tz"></div><div class="card" id="g-ref"></div></div></section>
+<section class="tab" id="t-st"><div class="setg">
+  <form class="card" id="sform"><h4>回報寄信</h4>
+    <div class="muted">玩家送出回報時寄一封信給你。寄信用 <a href="https://resend.com" target="_blank" rel="noopener">Resend</a>（免費每天 100 封）：用你要收信的 Email 註冊，在 API Keys 建一把金鑰貼到下面。沒設定時回報仍會存進「回報」分頁，只是不寄信。</div>
+    <label for="sto">收信 Email（要和 Resend 註冊的 Email 相同）</label><input type="text" id="sto" autocomplete="off">
+    <label for="skey">Resend API 金鑰（存進 Supabase Vault，存了之後讀不回來；留空 = 不變）</label><input type="password" id="skey" placeholder="re_..." autocomplete="off">
+    <label><input type="checkbox" id="son"> 有新回報時寄信</label>
+    <div class="savebar"><button class="pri" id="ssave" disabled>儲存</button><span id="sdirty" hidden>● 有未儲存的變更</span><span id="smsg" class="muted" role="status"></span></div></form>
+  <div class="card"><h4>目前狀態</h4><div id="sstat"></div><div class="savebar"><button type="button" id="stest" disabled>✉ 傳測試信</button><span id="tmsg" class="muted" role="status"></span></div></div>
 </div></section>
-<section class="tab set" id="t-st">
-  <div class="muted">玩家送出回報時寄一封信給你。寄信用 <a href="https://resend.com" target="_blank" rel="noopener" style="color:var(--s1)">Resend</a>（免費每天 100 封）：用你要收信的 Email 註冊，在 API Keys 建一把金鑰貼到下面。沒設定時回報仍會存進「回報」分頁，只是不寄信。</div>
-  <label>收信 Email（要和 Resend 註冊的 Email 相同）</label><input type="text" id="sto" autocomplete="off">
-  <label>Resend API 金鑰（存進 Supabase Vault，存了之後讀不回來；留空 = 不變）</label><input type="password" id="skey" placeholder="re_..." autocomplete="off">
-  <label><input type="checkbox" id="son"> 有新回報時寄信</label>
-  <div style="margin-top:14px;display:flex;gap:10px;align-items:center"><button class="pri" id="ssave">儲存</button><span id="smsg" class="muted"></span></div>
-</section>
 </main></div>
 <div id="tip"></div>
 <script>
 const URL_ = 'https://xdacaaxopfntdwpvrdky.supabase.co', KEY = 'sb_publishable_MSc9txrWU-lZSOvIFpcyXw_gJns4kXO';
 const sb = supabase.createClient(URL_, KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const MODE = { ai_tdm: '虛擬對戰', tdm: '團隊死鬥', rounds: '爆破/回合', relic: '奪取戰', tower: '佔塔', dom: '佔領戰' };
+const MODE = { ai_tdm: '虛擬對戰', tdm: '團隊死鬥', rounds: '回合殲滅', relic: '奪取戰', tower: '佔領模式', dom: '佔領戰' };
+const MAP = { warehouse: '廢棄倉庫', desert: '沙漠小鎮', harbor: '港口碼頭', office: '辦公大樓', snow: '雪地基地', ruins: '遺跡山丘', ridge: '山嶺前哨', satellite: '衛星基地', farmhouse: '農莊', dam: '水壩', hangar: '機庫', temple: '失落神殿', canyon: '峽谷陣地', river: '河谷村落', polar: '雪嶺研究站', ryokan: '櫻花客棧', skycity: '天空之城',
+  sf2_alcatraz: 'SF2 惡魔島', sf2_dustcity: 'SF2 沙漠之都', sf2_desertcamp: 'SF2 沙漠營地', sf2_tower: 'SF2 邊境要塞', apex_skulltown: 'Apex 骷髏鎮', apex_full: 'Apex 訓練場', apex_thunderdome: 'Apex 雷霆圓頂' };
+const DIFF = { 0: '簡單', 1: '普通', 2: '困難', 3: '地獄', easy: '簡單', normal: '普通', hard: '困難', hell: '地獄', '?': '未記錄' };
 const NET = { solo: '單人', host: '房主', guest: '加入別人' }, RES = { win: '勝', lose: '敗', draw: '平手', quit: '中途離開' }, KIND = { bug: 'Bug', idea: '建議', other: '其他' };
+const QUAL = { auto: '自動', low: '低', medium: '中', med: '中', high: '高', ultra: '極致' }, REF = { invite: '邀請連結' };
+const TZ = { 'Asia/Taipei': '台北', 'Asia/Shanghai': '上海', 'Asia/Hong_Kong': '香港', 'Asia/Tokyo': '東京', 'Etc/GMT-8': 'UTC+8（未標城市）', 'Europe/Istanbul': '伊斯坦堡' };
+const ST = { hub: '大廳', room: '房間', loading: '載入中', playing: '對戰中', paused: '暫停', result: '結算' };
+const CTX = { build: '遊戲版本', where: '網址', desktop: '桌面版', state: '狀態', map: '地圖', mode: '模式', net: '身分', bots: 'AI 數', ua: '瀏覽器字串', gpu: '顯示卡', quality: '畫質', screen: '螢幕', lang: '語言' };
+const lab = (m) => (k) => m[k] || (k === '?' ? '未記錄' : k ?? '');
+const mapN = lab(MAP), modeN = lab(MODE), netN = lab(NET), diffN = lab(DIFF), qualN = lab(QUAL), refN = lab(REF), tzN = lab(TZ), brN = (b) => b === 'Desktop' ? '桌面版' : lab({})(b);
+const verN = (r) => r.desktop ? '桌面版' : brN(r.browser);
+const gpuN = (g) => { if (!g || g === '?') return '未記錄'; if (/SwiftShader/i.test(g)) return '軟體繪圖（SwiftShader）';
+  return g.replace(/^ANGLE Metal Renderer:\s*/i, '').replace(/,?\s*Unspecified Version\)?/i, '').replace(/^ANGLE \((?:[^,]+, )?/i, '').replace(/\((?:R|TM)\)/gi, '').replace(/ Direct3D.*$/i, '').replace(/^NVIDIA GeForce /i, '').replace(/^AMD Radeon/i, 'Radeon').replace(/ Family$/i, '').replace(/\s+/g, ' ').trim(); };
+const DAY = 864e5, tms = (t) => new Date(t).getTime();
 const tw = (t, o) => t ? new Date(t).toLocaleString('zh-TW', Object.assign({ timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }, o)) : '';
+const full = (t) => tw(t, { year: 'numeric', second: '2-digit' }), md = (t) => tw(t, { hour: undefined, minute: undefined });
 const ago = (t) => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? '剛剛' : s < 3600 ? Math.round(s / 60) + ' 分鐘前' : s < 86400 ? Math.round(s / 3600) + ' 小時前' : Math.round(s / 86400) + ' 天前'; };
-const mins = (m) => m >= 60 ? (m / 60).toFixed(1) + ' 小時' : Math.round(m) + ' 分';
-let S = null, FB = [], timer = 0;
-const tip = $('tip'); const showTip = (e, h) => { tip.innerHTML = h; tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }; const hideTip = () => { tip.style.display = 'none'; };
+const mins = (m) => { m = +m || 0; if (m > 0 && m < 1) return '不到 1 分'; const r = Math.round(m), h = Math.floor(r / 60); return h ? `${h} 小時${r % 60 ? ` ${r % 60} 分` : ''}` : `${r} 分`; };
+const pct = (n, d) => d ? (n && n / d < 0.01 ? '<1%' : Math.round(n / d * 100) + '%') : '—', sum = (l, f) => l.reduce((a, x) => a + (+f(x) || 0), 0);
+const when = (t) => t ? `<span data-tip="${esc(full(t))}">${ago(t)}</span>` : '', raw = (label, r) => label === (r ?? '') || !r ? esc(label) : `<span data-tip="${esc(r)}">${esc(label)}</span>`;
+const idb = (c) => c ? `<button class="id" data-copy="${esc(c)}" data-tip="點一下複製">${esc(c)}</button>` : '';
+let S = null, W2 = null, FB = [], SET = null, timer = 0;
+const tip = $('tip'), hideTip = () => { tip.style.display = 'none'; };
+const showTip = (e, t) => { tip.textContent = t; tip.style.display = 'block'; tip.style.left = Math.max(4, Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8)) + 'px'; tip.style.top = (e.clientY + 14 + tip.offsetHeight > innerHeight ? e.clientY - tip.offsetHeight - 10 : e.clientY + 14) + 'px'; };
+const tipAt = (e) => { const el = e.target.closest && e.target.closest('[data-tip]'); if (el) showTip(e, el.dataset.tip); else hideTip(); };
+document.addEventListener('pointermove', tipAt); document.addEventListener('pointerdown', tipAt); document.addEventListener('scroll', hideTip, true);
+document.addEventListener('click', async (e) => { const b = e.target.closest('[data-copy]'); if (!b) return; let ok = true; try { await navigator.clipboard.writeText(b.dataset.copy); } catch (x) { ok = false; } showTip(e, ok ? '已複製 ' + b.dataset.copy : '無法複製，請手動選取'); });
 
 async function rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; }
 function view(v) { $('login').hidden = v !== 'login'; $('app').hidden = v !== 'app'; }
@@ -99,86 +144,203 @@ $('lgo').onclick = async () => { $('lmsg').textContent = '登入中…'; const {
 $('lpass').onkeydown = (e) => { if (e.key === 'Enter') $('lgo').click(); };
 $('out').onclick = async () => { await sb.auth.signOut(); clearInterval(timer); view('login'); };
 $('refresh').onclick = () => load(); $('days').onchange = () => load(); $('dmetric').onchange = () => S && drawDaily();
-$('tabs').querySelectorAll('button').forEach((b) => b.onclick = () => { $('tabs').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('on', s.id === 't-' + b.dataset.t)); });
+let rzT = 0; addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => S && (drawDaily(), drawHeat()), 150); });
+function goTab(t) { $('tabs').querySelectorAll('button').forEach((x) => { const on = x.dataset.t === t; x.classList.toggle('on', on); if (on) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); }); document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('on', s.id === 't-' + t)); if (t === 'ov' && S) { drawDaily(); drawHeat(); } scrollTo(0, 0); }
+$('tabs').querySelectorAll('button').forEach((b) => b.onclick = () => goTab(b.dataset.t));
 
+// W2 = the same function over twice the period; W2 minus S = the period before (365 days is the function's limit, so a year has none)
+let loadN = 0;
 async function load() {
+  const d = +$('days').value, me = ++loadN;
   try {
-    [S, FB] = await Promise.all([rpc('sf2_admin_stats', { p_days: +$('days').value }), rpc('sf2_admin_feedback', { p: {} })]);
+    const [s, f, w] = await Promise.all([rpc('sf2_admin_stats', { p_days: d }), rpc('sf2_admin_feedback', { p: {} }), d <= 182 ? rpc('sf2_admin_stats', { p_days: d * 2 }) : null]);
+    if (me !== loadN) return; // the period changed while this one was loading
+    S = s; FB = f; W2 = w; S.d = d;
     render(); $('upd').textContent = '更新於 ' + tw(new Date(), { month: undefined, day: undefined });
   } catch (e) { $('upd').textContent = '讀取失敗：' + e.message; }
   loadSettings();
 }
 
-function tiles() {
-  const T = S.totals, D = S.today;
-  const items = [[S.online.length, '現在在線'], [D.people, '今天玩家'], [D.matches, '今天場次'], [T.people, '總玩家（瀏覽器）'], [T.sessions, '總開啟次數'], [T.matches, '總場次'],
-    [T.finished, '打完的場次'], [T.hours + ' h', '總遊玩時間'], [T.match_hours + ' h', '對戰中時間'], [T.kills, '總擊殺'], [T.friends_players, '好友系統帳號'], [T.feedback_new, '未處理回報']];
-  $('tiles').innerHTML = items.map(([v, l]) => `<div class="tile"><b>${esc(v)}</b><span>${l}</span></div>`).join('');
+function delta(cur, prev, vs, neutral, f = (x) => x) {
+  if (prev == null) return ''; if (!prev) return cur ? `${vs} 0` : `和${vs}一樣是 0`;
+  const p = Math.round((cur - prev) / prev * 100); return `<span class="${neutral || !p ? '' : p > 0 ? 'up' : 'down'}">${p > 0 ? '↑' : p < 0 ? '↓' : ''}${Math.abs(p)}%</span> 比${vs}（${f(prev)}）`;
+}
+// numbers of the chosen period and of the one before it. prev is null when there is no full earlier period to compare with
+function period() {
+  const d = S.d, now = tms(S.now), t0 = now - d * DAY, p0 = t0 - d * DAY, okPrev = !!W2 && S.totals.first && tms(S.totals.first) <= p0;
+  const M = S.matches, covers = (t) => M.length < 300 || tms(M[M.length - 1].start) <= t, inR = (t, a, b) => tms(t) > a && tms(t) <= b;
+  const two = (f) => { const c = f(S); return [c, okPrev ? f(W2) - c : null]; };
+  const ml = (f) => [covers(t0) ? sum(M.filter((x) => inR(x.start, t0, now)), f) : null, okPrev && covers(p0) ? sum(M.filter((x) => inR(x.start, p0, t0)), f) : null];
+  const cnt = (l, k) => [l.filter((x) => inR(x[k], t0, now)).length, okPrev ? l.filter((x) => inR(x[k], p0, t0)).length : null];
+  const day = W2 ? W2.daily : S.daily;
+  return { d, t0, p0, now, okPrev, name: d === 365 ? '近一年' : `近 ${d} 天`, sessions: two((s) => sum(s.hours, (x) => x.n)), matches: two((s) => sum(s.by_map, (x) => x.n)), finished: two((s) => sum(s.by_map, (x) => x.fin)),
+    newPeople: cnt(S.people, 'first'), minutes: [sum(S.daily.slice(-d), (x) => x.minutes), okPrev ? sum(day.slice(-2 * d, -d), (x) => x.minutes) : null], battle: ml((x) => x.dur / 60), kills: ml((x) => x.k), fbNew: cnt(FB, 'created_at'),
+    people: S.desktop.app + S.desktop.web };
+}
+function badges() {
+  const n = S.totals.feedback_new; $('fbn').textContent = n; $('fbn').hidden = !n;
   $('onl').innerHTML = S.online.length ? `<span class="dot"></span>${S.online.length} 人在線` : '目前沒人在線';
-  $('fbn').textContent = T.feedback_new ? `(${T.feedback_new})` : '';
 }
-const ST = { hub: '大廳', room: '房間', playing: '對戰中', paused: '暫停', result: '結算' };
+function tiles() {
+  const T = S.totals, D = S.today, P = period(), y = S.daily[S.daily.length - 2]; badges();
+  const card = (l, v, scope, s) => `<div class="kpi"><span class="l">${l}</span><b>${esc(v)}</b><div class="s">${scope}</div><div class="s">${s}</div></div>`;
+  $('kpis').innerHTML = card('現在在線', S.online.length, '此刻 · 3 分鐘內有心跳', '即時數字，沒有前一期') + card('今天玩家', D.people, `今天 ${md(S.now)} 0 點起`, y ? delta(D.people, y.people, '昨天全天') : '') + card('今天場次', D.matches, `今天 ${md(S.now)} 0 點起`, y ? delta(D.matches, y.matches, '昨天全天') : '')
+    + `<button class="kpi ${T.feedback_new ? 'alert' : ''}" id="kfb"><span class="l">未處理回報</span><b>${T.feedback_new}</b><div class="s">全部期間 · 點一下查看</div><div class="s">${P.name}新回報 ${P.fbNew[0]} 則 ${P.fbNew[1] == null ? '' : delta(P.fbNew[0], P.fbNew[1], '前一期', 1)}</div></button>`;
+  $('kfb').onclick = () => goTab('fb');
+  const it = (l, v, w, a, f = (x) => x) => `<div>${l}<b>${esc(v)}</b><span>${a ? (a[0] == null ? `${P.name}：超過 300 場，無法計算` : `${P.name}${w} ${f(a[0])}`) : w}</span>${a && a[1] != null ? `<span>${delta(Math.round(a[0]), Math.round(a[1]), '前一期', 0, f)}</span>` : ''}</div>`;
+  $('strip').innerHTML = it('總玩家（瀏覽器）', T.people, '新增', P.newPeople) + it('總開啟次數', T.sessions, '', P.sessions) + it('總場次', T.matches, '', P.matches) + it('打完的場次', T.finished, '', P.finished) + it('總遊玩時間', mins(T.hours * 60), '', P.minutes, mins) + it('對戰中時間', mins(T.match_hours * 60), '', P.battle, mins) + it('總擊殺', T.kills, '', P.kills)
+    + it('好友系統帳號', T.friends_players, `另外計算，不是總玩家的一部分`);
+  $('scope').textContent = `上面這排統計的大字是開站以來（${tw(T.first, { hour: undefined, minute: undefined, year: 'numeric' })} 起）的總數，不受期間影響。右上角「期間」會改變：每格下方的「${P.name}」、漏斗、每天、上線時段、場次分布、裝置 / 來源。`
+    + (P.okPrev ? `前一期 = ${md(P.p0)}–${md(P.t0)}。` : P.d === 365 ? '近一年沒有前一期可以比。' : `前一期（${md(P.p0)}–${md(P.t0)}）沒有完整資料，所以不顯示增減百分比。`);
+  // funnel
+  const [o, m, f] = [P.sessions, P.matches, P.finished], mx = Math.max(1, o[0], m[0]);
+  const step = (l, a, s) => `<div class="fstep"><span>${l}</span><span class="t"><i style="width:${a[0] / mx * 100}%"></i></span><span><b>${a[0]}</b> <span class="s">${s}</span>${a[1] != null ? `<br><span class="s">${delta(a[0], a[1], '前一期')}</span>` : ''}</span></div>`;
+  const ds = S.matches.filter((x) => tms(x.start) > P.t0 && x.dur != null), all = P.battle[0] != null, bt = sum(ds, (x) => x.dur / 60);
+  $('funLbl').textContent = `${P.name}（${md(P.t0)}–${md(P.now)}）`;
+  $('funnel').innerHTML = `<div class="funnel"><div>${step('開啟次數', o, '100%')}${step('場次', m, o[0] ? `平均每次開啟 ${(m[0] / o[0]).toFixed(1)} 場` : '')}${step('打完場次', f, `場次的 ${pct(f[0], m[0])}`)}</div>
+    <div class="rates"><div><b>${pct(f[0], m[0])}</b><span>完成率</span><span>打完 ${f[0]} / 場次 ${m[0]}</span></div><div><b>${ds.length ? mins(bt / ds.length) : '—'}</b><span>平均每場時長</span><span>${ds.length} 場有時長${all ? '' : '（只取最近 300 場）'}</span></div><div><b>${all ? pct(bt, P.minutes[0]) : '—'}</b><span>對戰時間佔比</span><span>${all ? `對戰 ${mins(bt)} / 遊玩 ${mins(P.minutes[0])}` : '超過 300 場，無法計算'}</span></div></div></div>`;
+  return P;
+}
+
+/* tables: search, filters, sort, pages, CSV. Column: h title, v(r) value to sort / search / export, f(r) cell html, n = number */
+const TB = {};
 function table(cols, rows) {
-  return `<table><thead><tr>${cols.map((c) => `<th class="${c.n ? 'n' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.n ? 'n' : ''}">${c.f(r) ?? ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">沒有資料</td></tr>`}</tbody></table>`;
+  return `<table><thead><tr>${cols.map((c) => `<th class="${c.n ? 'n' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>${rowsHtml(cols, rows)}</tbody></table>`;
 }
-function hbars(id, list, lab = (k) => k, extra) {
-  const max = Math.max(1, ...list.map((x) => x.n)), tot = list.reduce((a, x) => a + x.n, 0);
-  $(id).innerHTML = list.length ? list.map((x) => `<div class="hbar" data-t="${esc(lab(x.k))}：${x.n}（${Math.round(x.n / tot * 100)}%）${extra ? esc(extra(x)) : ''}"><span class="k" title="${esc(lab(x.k))}">${esc(lab(x.k))}</span><span><div class="b" style="width:${x.n / max * 100}%"></div></span><span class="v">${x.n}</span></div>`).join('') : '<span class="muted">沒有資料</span>';
-  $(id).querySelectorAll('.hbar').forEach((el) => { el.onmousemove = (e) => showTip(e, el.dataset.t); el.onmouseleave = hideTip; });
+const rowsHtml = (cols, rows) => rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.n ? 'n' : ''}">${(c.f ? c.f(r) : esc(c.v(r))) ?? ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">沒有符合的資料</td></tr>`;
+function grid(id, name, cols, rows, date, filters) {
+  let t = TB[id];
+  if (!t) {
+    t = TB[id] = { sort: cols.findIndex((c) => c.def), desc: true, page: 0, size: 25, q: '', days: 0, sel: filters.map(() => '') };
+    $(id).innerHTML = `<div class="tools"><input type="search" placeholder="搜尋" aria-label="搜尋${name}"><select data-days aria-label="日期"><option value="0">全部日期</option><option value="t">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select>${filters.map((f, i) => `<select data-f="${i}" aria-label="${f.h}"></select>`).join('')}<button data-clear>清除篩選</button><span class="sp"></span><button data-csv>匯出 CSV</button></div><div class="tw" tabindex="0"><table><thead></thead><tbody></tbody></table></div><div class="pager"><span data-info class="muted"></span><label>每頁 <select data-size><option>25</option><option>50</option></select></label><button data-prev>上一頁</button><button data-next>下一頁</button></div>`;
+    const q = (s) => $(id).querySelector(s), re = () => { t.page = 0; t.draw(); }; t.el = q;
+    q('input').oninput = (e) => { t.q = e.target.value.trim().toLowerCase(); re(); }; q('[data-days]').onchange = (e) => { t.days = e.target.value; re(); };
+    $(id).querySelectorAll('[data-f]').forEach((el) => { el.onchange = () => { t.sel[el.dataset.f] = el.value; re(); }; });
+    q('[data-clear]').onclick = () => { t.q = ''; t.days = 0; t.sel = t.sel.map(() => ''); q('input').value = ''; q('[data-days]').value = '0'; $(id).querySelectorAll('[data-f]').forEach((el) => { el.value = ''; }); re(); };
+    q('[data-size]').onchange = (e) => { t.size = +e.target.value; re(); }; q('[data-prev]').onclick = () => { t.page--; t.draw(); q('.tw').scrollTop = 0; }; q('[data-next]').onclick = () => { t.page++; t.draw(); q('.tw').scrollTop = 0; };
+    q('thead').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; if (t.sort === i) t.desc = !t.desc; else { t.sort = i; t.desc = !!(t.cols[i].n || t.cols[i].time); } re(); q(`thead [data-i="${i}"]`).focus(); };
+    q('[data-csv]').onclick = () => { // a leading = + - @ in a player's text would run as a formula in Excel
+      const cell = (v) => { v = v ?? ''; if (typeof v === 'string' && /^[=+\-@\t\r]/.test(v)) v = "'" + v; return `"${String(v).replace(/"/g, '""')}"`; };
+      const out = [t.cols.map((c) => cell(c.csvh || c.h)), ...t.view().map((r) => t.cols.map((c) => cell(c.time ? full(c.v(r)) : c.csv ? c.csv(r) : c.v(r))))].map((x) => x.join(',')).join('\r\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + out], { type: 'text/csv' })); a.download = `sf2-${name}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+    t.view = () => { const today = new Date(Date.now() + 288e5).toISOString().slice(0, 10), from = t.days === 't' ? tms(today + 'T00:00:00+08:00') : +t.days ? Date.now() - t.days * DAY : 0, c = t.cols[t.sort];
+      const l = t.rows.filter((r) => (!from || tms(t.date(r)) >= from) && t.filters.every((f, i) => !t.sel[i] || f.v(r) === t.sel[i]) && (!t.q || t.cols.some((x) => String((x.time ? full(x.v(r)) : x.v(r)) ?? '').toLowerCase().includes(t.q))));
+      if (c) l.sort((a, b) => { let x = c.v(a), y = c.v(b); if (c.time) { x = tms(x); y = tms(y); } const ex = x == null || x === '', ey = y == null || y === ''; if (ex || ey) return ex - ey; const z = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'zh-Hant', { numeric: true }); return t.desc ? -z : z; });
+      return l; };
+    t.draw = () => { const l = t.view(), pages = Math.max(1, Math.ceil(l.length / t.size)); t.page = Math.max(0, Math.min(t.page, pages - 1)); const a = t.page * t.size;
+      q('thead').innerHTML = `<tr>${t.cols.map((c, i) => `<th class="${c.n ? 'n' : ''}" aria-sort="${t.sort === i ? (t.desc ? 'descending' : 'ascending') : 'none'}"><button data-i="${i}">${c.h}${t.sort === i ? (t.desc ? ' ▼' : ' ▲') : ''}</button></th>`).join('')}</tr>`;
+      q('tbody').innerHTML = rowsHtml(t.cols, l.slice(a, a + t.size)); q('[data-info]').textContent = l.length ? `第 ${a + 1}–${Math.min(l.length, a + t.size)} 筆，符合 ${l.length} 筆 / 共 ${t.rows.length} 筆` : `符合 0 筆 / 共 ${t.rows.length} 筆`;
+      q('[data-prev]').disabled = !t.page; q('[data-next]').disabled = t.page >= pages - 1; };
+  }
+  Object.assign(t, { cols, rows, date, filters });
+  filters.forEach((f, i) => { const el = t.el(`[data-f="${i}"]`), vs = [...new Set(rows.map(f.v).filter(Boolean))]; if (t.sel[i] && !vs.includes(t.sel[i])) vs.push(t.sel[i]); el.innerHTML = `<option value="">全部${f.h}</option>` + vs.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join(''); el.value = t.sel[i]; });
+  t.draw();
+}
+
+/* bars: den = what 100% is; o.top = rows before 其他; o.raw = show the raw key in the tooltip */
+const OPEN = {};
+function hbars(id, title, list, label, den, denTxt, o = {}) {
+  const by = {}; list.forEach((x) => { const k = label(x.k), e = by[k] || (by[k] = { l: k, n: 0, raw: [], x: [] }); e.n += x.n; e.raw.push(x.k); if (o.extra) e.x.push(o.extra(x)); });
+  const L = Object.values(by).sort((a, b) => b.n - a.n), top = o.top || 5, cut = L.length > top + 1 && !OPEN[id], max = Math.max(1, ...L.map((x) => x.n), cut ? sum(L.slice(top), (x) => x.n) : 0);
+  const row = (x, c) => `<div class="hbar ${c || ''}" data-tip="${esc(`${x.l}：${x.n}（${pct(x.n, den)}）${x.x.filter(Boolean).map((e) => ' · ' + e).join('')}${o.raw && x.raw.some((r) => r !== x.l) ? '\n原始值：' + x.raw.join('、') : ''}`)}"><span class="k">${esc(x.l)}</span><span><div class="b" style="width:${Math.min(100, x.n / max * 100)}%"></div></span><span class="v">${x.n}（${pct(x.n, den)}）</span></div>`;
+  const rest = L.slice(top); let h = (cut ? L.slice(0, top) : L).map((x) => row(x)).join('');
+  if (cut) h += row({ l: `其他 ${rest.length} 項`, n: sum(rest, (x) => x.n), raw: [], x: [rest.map((x) => `${x.l} ${x.n}`).join('、')] }, 'o');
+  $(id).innerHTML = `<h4>${title}</h4><div class="den">${denTxt}</div><div class="rows">${L.length ? h : '<span class="muted">沒有資料</span>'}</div>${L.length > top + 1 ? `<button class="more" aria-expanded="${!cut}">${cut ? `展開全部 ${L.length} 項` : '收合'}</button>` : ''}`;
+  const b = $(id).querySelector('.more'); if (b) b.onclick = () => { OPEN[id] = !OPEN[id]; hbars(id, title, list, label, den, denTxt, o); $(id).querySelector('.more').focus(); };
 }
 function drawDaily() {
-  const k = $('dmetric').value, d = S.daily, W = Math.max(600, $('daily').clientWidth - 24), H = 190, P = { l: 36, r: 8, t: 10, b: 24 }, max = Math.max(1, ...d.map((x) => +x[k]));
-  const nice = (m) => { const p = Math.pow(10, Math.floor(Math.log10(m))); return Math.ceil(m / p) * p; }, top = nice(max), bw = (W - P.l - P.r) / d.length, y = (v) => P.t + (H - P.t - P.b) * (1 - v / top);
-  let g = ''; for (let i = 0; i <= 4; i++) { const v = top * i / 4; g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`; }
-  const step = Math.ceil(d.length / 10);
-  const bars = d.map((x, i) => { const v = +x[k], h = (H - P.t - P.b) * v / top, bx = P.l + i * bw + 1, w = Math.max(1, bw - 2);
+  const box = $('daily'); if (!box.clientWidth) return;
+  const k = $('dmetric').value, d = S.daily, P = { l: 44, r: 8, t: 24, b: 26 }, max = Math.max(1, ...d.map((x) => +x[k])), H = 230, W = Math.max(box.clientWidth, P.l + P.r + d.length * (k === 'minutes' ? 30 : 22));
+  const p10 = Math.pow(10, Math.floor(Math.log10(max / 4))), st = Math.max(1, [1, 2, 5, 10].map((x) => x * p10).find((x) => x >= max / 4)), top = Math.ceil(max / st) * st, bw = (W - P.l - P.r) / d.length, y = (v) => P.t + (H - P.t - P.b) * (1 - v / top);
+  let g = ''; for (let v = 0; v <= top; v += st) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  const step = Math.ceil(48 / bw), last = d.length - 1;
+  const bars = d.map((x, i) => { const v = +x[k], h = (H - P.t - P.b) * v / top, w = Math.min(48, Math.max(1, bw - 2)), bx = P.l + i * bw + (bw - w) / 2;
     const r = Math.min(4, w / 2, h); const path = h > 0 ? `M${bx},${y(0)}V${y(v) + r}Q${bx},${y(v)} ${bx + r},${y(v)}H${bx + w - r}Q${bx + w},${y(v)} ${bx + w},${y(v) + r}V${y(0)}Z` : '';
-    return `<g class="d" data-i="${i}"><rect x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" fill="transparent"/>${path ? `<path d="${path}" fill="var(--s1)"/>` : ''}${i % step === 0 ? `<text x="${bx + w / 2}" y="${H - 6}" text-anchor="middle">${x.day.slice(5).replace('-', '/')}</text>` : ''}</g>`; }).join('');
-  $('daily').innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="每日${$('dmetric').selectedOptions[0].text}">${g}${bars}</svg>`;
-  $('dailyLbl').textContent = `· 合計 ${d.reduce((a, x) => a + +x[k], 0)}`;
-  $('daily').querySelectorAll('g.d').forEach((el) => { const x = d[el.dataset.i]; el.onmousemove = (e) => showTip(e, `<b>${x.day}</b><br>玩家 ${x.people} · 開啟 ${x.sessions} · 場次 ${x.matches} · ${mins(x.minutes)}`); el.onmouseleave = hideTip; });
+    return `<g data-tip="${esc(`${x.day}\n玩家 ${x.people} · 開啟 ${x.sessions} · 場次 ${x.matches} · ${mins(x.minutes)}`)}"><rect x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" fill="transparent"/>${path ? `<path d="${path}" fill="var(--s1)"/><text class="v" x="${bx + w / 2}" y="${y(v) - 5}" text-anchor="middle">${Math.round(v)}</text>` : ''}${(last - i) % step === 0 ? `<text x="${Math.min(bx + w / 2, W - 20)}" y="${H - 6}" text-anchor="middle">${x.day.slice(5).replace('-', '/')}</text>` : ''}</g>`; }).join('');
+  box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="每日${$('dmetric').selectedOptions[0].text}">${g}${bars}</svg>`; box.scrollLeft = W;
+  const t = sum(d, (x) => x[k]);
+  $('dailyLbl').textContent = `${d[0].day.slice(5).replace('-', '/')}–${d[last].day.slice(5).replace('-', '/')}，含首尾共 ${d.length} 個日曆天 · 合計 ` + (k === 'people' ? `${t} 玩家-日（同一人每天各算一次，不是 ${t} 個人）` : k === 'minutes' ? mins(t) : k === 'sessions' ? `${t} 次開啟` : `${t} 場`);
 }
 function drawHeat() {
-  const cell = {}, DOW = ['一', '二', '三', '四', '五', '六', '日']; let max = 1; S.hours.forEach((x) => { cell[x.dow + '-' + x.h] = x.n; max = Math.max(max, x.n); });
-  const RAMP = ['#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'], cw = 26, ch = 20, L = 26, T = 4;
-  let s = ''; for (let d = 1; d <= 7; d++) { s += `<text x="${L - 8}" y="${T + (d - 1) * ch + 14}" text-anchor="end">${DOW[d - 1]}</text>`;
-    for (let h = 0; h < 24; h++) { const n = cell[d + '-' + h] || 0, c = n ? RAMP[Math.min(RAMP.length - 1, Math.floor(n / max * (RAMP.length - 0.001)))] : '#222';
-      s += `<rect class="hc" data-t="星期${DOW[d - 1]} ${h}:00–${h + 1}:00：${n} 次" x="${L + h * cw}" y="${T + (d - 1) * ch}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${c}"/>`; } }
-  for (let h = 0; h < 24; h += 3) s += `<text x="${L + h * cw + cw / 2}" y="${T + 7 * ch + 12}" text-anchor="middle">${h}</text>`;
-  $('heat').innerHTML = `<svg width="${L + 24 * cw}" height="${T + 7 * ch + 18}" role="img" aria-label="上線時段熱度">${s}</svg><div class="muted" style="font-size:12px;margin-top:4px">顏色越亮 = 越多次（最多 ${max} 次）· 灰色 = 0</div>`;
-  $('heat').querySelectorAll('.hc').forEach((el) => { el.onmousemove = (e) => showTip(e, el.dataset.t); el.onmouseleave = hideTip; });
+  const box = $('heat'); if (!box.clientWidth) return;
+  const cell = {}, DOW = ['一', '二', '三', '四', '五', '六', '日'], tot = sum(S.hours, (x) => x.n); let max = 1, hot = null; S.hours.forEach((x) => { cell[x.dow + '-' + x.h] = x.n; max = Math.max(max, x.n); if (!hot || x.n > hot.n) hot = x; });
+  const RAMP = ['#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'], L = 30, T = 4, cw = Math.max(28, Math.min(56, (box.clientWidth - 30 - L) / 24)), ch = 28;
+  let s = ''; for (let d = 1; d <= 7; d++) { s += `<text x="${L - 10}" y="${T + (d - 1) * ch + 18}" text-anchor="end">${DOW[d - 1]}</text>`;
+    for (let h = 0; h < 24; h++) { const n = cell[d + '-' + h] || 0, i = Math.min(RAMP.length - 1, Math.floor(n / max * (RAMP.length - 0.001))), x = L + h * cw, y = T + (d - 1) * ch;
+      s += `<g data-tip="星期${DOW[d - 1]} ${h}:00–${h + 1}:00：${n} 次（${pct(n, tot)}）"><rect x="${x}" y="${y}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${n ? RAMP[i] : '#262626'}"/>${n ? `<text x="${x + cw / 2 - 1}" y="${y + 18}" text-anchor="middle" style="fill:${i > 1 ? '#0b0b0b' : '#fff'}">${n}</text>` : ''}</g>`; } }
+  for (let h = 0; h < 24; h += 3) s += `<text x="${L + h * cw + cw / 2}" y="${T + 7 * ch + 14}" text-anchor="middle">${h}</text>`;
+  const ties = hot ? S.hours.filter((x) => x.n === hot.n).length : 0, byH = {}; S.hours.forEach((x) => { byH[x.h] = (byH[x.h] || 0) + x.n; }); const bh = Object.keys(byH).sort((a, b) => byH[b] - byH[a])[0];
+  $('heatLbl').textContent = `${period().name} · 開啟遊戲的次數 · 台灣時間 · 星期 × 小時`;
+  box.innerHTML = `<div style="margin-bottom:10px">${hot ? `最熱時段：<b>星期${DOW[hot.dow - 1]} ${hot.h}:00–${hot.h + 1}:00</b>，${hot.n} 次（佔 ${pct(hot.n, tot)}）${ties > 1 ? `，另有 ${ties - 1} 個時段同樣多` : ''}。不分星期則是 <b>${bh}:00–${+bh + 1}:00</b>，共 ${byH[bh]} 次。` : '這段期間沒有人開啟遊戲。'}</div><div class="sx"><svg width="${L + 24 * cw}" height="${T + 7 * ch + 20}" role="img" aria-label="上線時段熱度">${s}</svg></div><div class="muted" style="font-size:13px;margin-top:6px">格子裡的數字 = 開啟次數，顏色越亮 = 越多次（最多 ${hot ? max : 0} 次）· 灰色 = 0</div>`;
 }
+const C = { nick: { h: '暱稱', v: (r) => r.nick || '(未取名)' }, id: { h: 'ID', v: (r) => r.cid, f: (r) => idb(r.cid) }, br: { h: '瀏覽器', v: verN } };
+const time = (h, k, def) => ({ h, v: (r) => r[k], f: (r) => when(r[k]), time: 1, def }), num = (h, k) => ({ h, n: 1, v: (r) => r[k] }), dur = (h, m) => ({ h, csvh: h + '（分）', n: 1, v: (r) => { const x = m(r); return x == null ? null : x; }, f: (r) => { const x = m(r); return x == null ? '' : mins(x); }, csv: (r) => { const x = m(r); return x == null ? '' : +x.toFixed(1); } });
+const mapC = { h: '地圖', v: (r) => r.map ? mapN(r.map) : '', f: (r) => r.map ? raw(mapN(r.map), r.map) : '' }, seen = (k) => (r) => (tms(r.seen) - tms(r[k])) / 60000, plat = { h: '平台', v: (r) => r.desktop ? '桌面版' : '網頁版' }, resN = (r) => RES[r.result] || r.result || '未結算';
 function render() {
-  tiles();
-  $('online').innerHTML = table([{ h: '暱稱', f: (r) => `<span class="dot"></span>${esc(r.nick || '(未取名)')}` }, { h: 'ID', f: (r) => r.cid }, { h: '在做什麼', f: (r) => ST[r.state] || esc(r.state) }, { h: '地圖', f: (r) => esc(r.map) },
-    { h: '開啟於', f: (r) => tw(r.since) }, { h: '已玩', f: (r) => mins((new Date(r.seen) - new Date(r.since)) / 60000) }, { h: '版本', f: (r) => r.desktop ? '桌面版' : esc(r.browser) }], S.online);
+  const P = tiles();
+  $('online').innerHTML = S.online.length ? `<div class="tw auto">${table([{ ...C.nick, f: (r) => `<span class="dot"></span>${esc(r.nick || '(未取名)')}` }, C.id, { h: '在做什麼', v: (r) => ST[r.state] || r.state }, mapC, time('開啟於', 'since'), dur('已玩', seen('since')), C.br], S.online)}</div>` : ''; $('onLbl').textContent = S.online.length ? '最近 3 分鐘內有心跳' : '目前沒人在線（最近 3 分鐘內沒有心跳）';
   drawDaily(); drawHeat();
-  hbars('g-mode', S.by_mode, (k) => MODE[k] || k); hbars('g-map', S.by_map, (k) => k, (x) => ` · 打完 ${x.fin}`); hbars('g-net', S.by_net, (k) => NET[k] || k); hbars('g-res', S.by_result, (k) => RES[k] || k); hbars('g-diff', S.by_diff);
-  hbars('g-desk', [{ k: '桌面版', n: S.desktop.app }, { k: '網頁版', n: S.desktop.web }].filter((x) => x.n)); hbars('g-br', S.by_browser); hbars('g-os', S.by_os); hbars('g-gpu', S.by_gpu, (k) => k, (x) => x.igpu ? ' · 內顯' : '');
-  hbars('g-q', S.by_quality); hbars('g-scr', S.by_screen); hbars('g-ref', S.by_ref); hbars('g-tz', S.by_tz);
-  $('people').innerHTML = table([{ h: '暱稱', f: (r) => esc(r.nick || '(未取名)') }, { h: 'ID', f: (r) => r.cid }, { h: '好友碼', f: (r) => esc(r.friend) }, { h: '開啟', n: 1, f: (r) => r.sessions }, { h: '遊玩', n: 1, f: (r) => mins(r.minutes) },
-    { h: '場次', n: 1, f: (r) => r.matches }, { h: '勝', n: 1, f: (r) => r.wins }, { h: '擊殺', n: 1, f: (r) => r.kills }, { h: '第一次', f: (r) => tw(r.first) }, { h: '最近', f: (r) => ago(r.last) }, { h: '版本', f: (r) => r.desktop ? '桌面版' : esc(r.browser) }], S.people);
-  $('matches').innerHTML = table([{ h: '開始', f: (r) => tw(r.start) }, { h: '玩家', f: (r) => esc(r.nick || r.cid) }, { h: '模式', f: (r) => MODE[r.mode] || esc(r.mode) }, { h: '地圖', f: (r) => esc(r.map) }, { h: '身分', f: (r) => NET[r.net] || esc(r.net) },
-    { h: '真人', n: 1, f: (r) => r.humans }, { h: 'AI', n: 1, f: (r) => r.bots }, { h: '難度', f: (r) => r.bots ? esc(r.diff) : '' }, { h: '結果', f: (r) => RES[r.result] || '' }, { h: '時間', n: 1, f: (r) => r.dur != null ? mins(r.dur / 60) : '' },
-    { h: 'K/D/A', n: 1, f: (r) => r.k != null ? `${r.k}/${r.d}/${r.a}` : '' }, { h: '分數', n: 1, f: (r) => r.score }], S.matches);
-  $('sessions').innerHTML = table([{ h: '開啟', f: (r) => tw(r.start) }, { h: '玩了', n: 1, f: (r) => mins((new Date(r.seen) - new Date(r.start)) / 60000) }, { h: '暱稱', f: (r) => esc(r.nick || '(未取名)') }, { h: 'ID', f: (r) => r.cid }, { h: '場次', n: 1, f: (r) => r.matches },
-    { h: '版本', f: (r) => r.desktop ? '桌面版' : esc(r.browser) }, { h: '系統', f: (r) => esc(r.os) }, { h: '顯示卡', f: (r) => esc(r.gpu) }, { h: '畫質', f: (r) => esc(r.quality) }, { h: '來源', f: (r) => esc(r.ref || (r.entry === 'room' ? '邀請' : '直接')) }, { h: '遊戲版本', f: (r) => esc(r.build) }], S.sessions);
+  const nm = P.matches[0], ns = P.sessions[0], np = P.people, na = sum(S.by_diff, (x) => x.n), md_ = `100% = ${nm} 場`; $('distLbl').textContent = `${P.name} · 以場次計`;
+  hbars('g-mode', '模式', S.by_mode, modeN, nm, md_, { raw: 1 }); hbars('g-map', '地圖', S.by_map, mapN, nm, md_, { raw: 1, extra: (x) => `打完 ${x.fin}` }); hbars('g-net', '單人 / 房主 / 加入', S.by_net, netN, nm, md_); hbars('g-res', '結果', S.by_result, lab({ ...RES, 未結束: '未結算' }), nm, md_); hbars('g-diff', 'AI 難易度', S.by_diff, diffN, na, `100% = ${na} 場（只算有 AI 的場次）`, { raw: 1 });
+  // devices
+  const dp = `以玩家人數計 · 100% = ${np} 人`, dm = dp + '；一人用過多種會各算一次', ss = `以開啟次數計 · 100% = ${ns} 次`;
+  hbars('g-desk', '桌面版 / 網頁版', [{ k: '桌面版', n: S.desktop.app }, { k: '網頁版', n: S.desktop.web }].filter((x) => x.n), (k) => k, np, dp); hbars('g-br', '瀏覽器', S.by_browser, brN, np, dm, { raw: 1 }); hbars('g-os', '作業系統', S.by_os, lab({}), np, dm); hbars('g-gpu', '顯示卡（前 15）', S.by_gpu, gpuN, np, dm, { raw: 1, extra: (x) => x.igpu ? '內顯' : '' });
+  hbars('g-q', '畫質設定', S.by_quality, qualN, ns, ss, { raw: 1 }); hbars('g-scr', '螢幕（前 10）', S.by_screen, lab({}), np, dm); hbars('g-tz', '時區', S.by_tz, tzN, np, dm, { raw: 1 });
+  const only = S.by_ref.length <= 1; $('g-ref').hidden = only; $('g-gpu').classList.toggle('span', only); $('refLine').hidden = !only; if (only) $('refLine').textContent = S.by_ref.length ? `從哪裡來：${P.name} ${ns} 次開啟，100% 是「${refN(S.by_ref[0].k)}」。` : '從哪裡來：這段期間沒有資料。'; else hbars('g-ref', '從哪裡來', S.by_ref, refN, ns, ss, { raw: 1 });
+  const wf = S.people.filter((x) => x.friend).length;
+  $('devNote').textContent = `${P.name}，跟著右上角期間變動。總玩家（全期 ${S.totals.people}）= 開過遊戲的瀏覽器數；好友系統帳號（${S.totals.friends_players}）= 在遊戲裡建立好友碼的帳號，兩者分開計算、不能相加。總玩家中有 ${wf} 人的紀錄帶有好友碼。`;
+  // tables
+  grid('people', '玩家', [C.nick, C.id, { h: '好友碼', v: (r) => r.friend, f: (r) => idb(r.friend) }, num('開啟', 'sessions'), dur('遊玩', (r) => +r.minutes), num('場次', 'matches'), num('勝', 'wins'), num('擊殺', 'kills'), time('第一次', 'first'), time('最近', 'last', 1), C.br], S.people, (r) => r.last, [plat]);
+  const mode = { h: '模式', v: (r) => modeN(r.mode), f: (r) => raw(modeN(r.mode), r.mode) }, net = { h: '身分', v: (r) => netN(r.net) }, res = { h: '結果', v: resN };
+  grid('matches', '場次', [time('開始', 'start', 1), { h: '玩家', v: (r) => r.nick || '(未取名)' }, C.id, mode, mapC, net, num('真人', 'humans'), num('AI', 'bots'), { h: '難度', v: (r) => r.bots ? diffN(r.diff) : '' }, res, dur('時長', (r) => r.dur == null ? null : r.dur / 60), { h: 'K/D/A', n: 1, v: (r) => r.k, f: (r) => r.k != null ? `${r.k}/${r.d}/${r.a}` : '', csv: (r) => r.k != null ? `${r.k} / ${r.d} / ${r.a}` : '' }, num('分數', 'score')], S.matches, (r) => r.start, [mode, res, net, mapC]);
+  grid('sessions', '上線紀錄', [time('開啟', 'start', 1), dur('時長', seen('start')), C.nick, C.id, num('場次', 'matches'), C.br, { h: '系統', v: (r) => r.os }, { h: '顯示卡', v: (r) => gpuN(r.gpu), f: (r) => raw(gpuN(r.gpu), r.gpu) }, { h: '畫質', v: (r) => qualN(r.quality) }, { h: '來源', v: (r) => refN(r.ref || (r.entry === 'room' ? '邀請連結' : '直接開啟')) }, { h: '遊戲版本', v: (r) => r.build }], S.sessions, (r) => r.start, [plat, { h: '系統', v: (r) => r.os }]);
   renderFb();
 }
+let fbView = 'new'; const DRAFT = {}; // DRAFT: notes typed but not saved survive the refresh every minute
+$('fbkind').onchange = () => renderFb();
+const ctxV = (k, v) => k === 'map' ? (v ? mapN(v) : '') : k === 'mode' ? modeN(v) : k === 'net' ? netN(v) : k === 'state' ? ST[v] || v : k === 'quality' ? qualN(v) : k === 'desktop' ? (v ? '是' : '否') : v;
 function renderFb() {
-  const n = FB.filter((f) => f.status === 'new').length; $('fbhint').textContent = FB.length ? `共 ${FB.length} 則 · 未處理 ${n} 則` : '還沒有人回報。玩家在大廳按「⚑ 回報」或暫停選單的「回報問題」送出。';
-  $('fblist').innerHTML = FB.map((f) => `<div class="fb ${f.status}" data-id="${f.id}"><div class="h"><span class="tag ${f.kind}">${KIND[f.kind]}</span><b>${esc(f.nick || '匿名')}</b><span>${tw(f.created_at, { year: 'numeric' })}</span>${f.contact ? `<span>聯絡：${esc(f.contact)}</span>` : ''}<span>ID ${esc((f.cid || '').slice(0, 8))}</span>${f.mailed ? '<span>✉ 已寄信</span>' : ''}</div>
-    <div class="body">${esc(f.body)}</div>${f.ctx ? `<div class="ctx">${Object.entries(f.ctx).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' · ')}</div>` : ''}
-    <div class="act"><input type="text" class="note" placeholder="備註（只有你看得到）" value="${esc(f.note || '')}"><button class="sv">存備註</button><button class="st">${f.status === 'new' ? '✓ 標為已處理' : '↺ 改回未處理'}</button></div></div>`).join('');
-  $('fblist').querySelectorAll('.fb').forEach((el) => { const id = +el.dataset.id, f = FB.find((x) => x.id === id);
-    el.querySelector('.st').onclick = async () => { FB = await rpc('sf2_admin_feedback', { p: { id, status: f.status === 'new' ? 'done' : 'new' } }); S.totals.feedback_new = FB.filter((x) => x.status === 'new').length; tiles(); renderFb(); };
-    el.querySelector('.sv').onclick = async () => { FB = await rpc('sf2_admin_feedback', { p: { id, note: el.querySelector('.note').value } }); renderFb(); }; });
+  const act = document.activeElement, keep = act && act.classList.contains('nt') ? [act.closest('.fb').dataset.id, act.selectionStart, act.selectionEnd] : null;
+  const kd = $('fbkind').value, K = FB.filter((f) => !kd || f.kind === kd), n = (s) => K.filter((f) => !s || f.status === s).length, L = K.filter((f) => !fbView || f.status === fbView);
+  $('fbseg').innerHTML = [['new', '未處理'], ['done', '已處理'], ['', '全部']].map(([v, l]) => `<button data-v="${v}" class="${fbView === v ? 'on' : ''}" aria-pressed="${fbView === v}">${l} ${n(v)}</button>`).join('');
+  $('fbseg').querySelectorAll('button').forEach((b) => { b.onclick = () => { fbView = b.dataset.v; renderFb(); }; });
+  $('fbhint').textContent = FB.length ? `共 ${FB.length} 則 · 未處理 ${FB.filter((f) => f.status === 'new').length} 則${FB.length >= 300 ? '（只列最近 300 則）' : ''}` : '';
+  $('fblist').innerHTML = L.length ? L.map((f) => `<div class="fb ${f.status}" data-id="${f.id}"><div class="h"><span class="tag ${f.kind}">${KIND[f.kind]}</span><b>${esc(f.nick || '匿名')}</b><span>${f.status === 'new' ? '未處理' : '✓ 已處理'}</span>${when(f.created_at)}${f.contact ? `<span>聯絡：${esc(f.contact)}</span>` : ''}<span>ID ${idb((f.cid || '').slice(0, 8))}</span>${f.mailed ? '<span>✉ 已寄信</span>' : ''}</div>
+    <div class="body">${esc(f.body)}</div>${f.ctx ? `<div class="ctx">${Object.entries(f.ctx).map(([k, v]) => `${esc(CTX[k] || k)}：${esc(ctxV(k, v))}`).join(' · ')}</div>` : ''}
+    <div class="act"><input type="text" class="nt" aria-label="備註" placeholder="備註（只有你看得到）" value="${esc(DRAFT[f.id] ?? f.note ?? '')}"><button class="sv">存備註</button><button class="st">${f.status === 'new' ? '✓ 標為已處理' : '↺ 改回未處理'}</button></div></div>`).join('')
+    : `<div class="card muted">${FB.length ? '這個篩選下沒有回報。' : '還沒有人回報。玩家在大廳按「⚑ 回報」或暫停選單的「回報問題」送出。'}</div>`;
+  $('fblist').querySelectorAll('.fb').forEach((el) => { const id = +el.dataset.id, f = FB.find((x) => x.id === id), nt = el.querySelector('.nt'), fail = (e) => { $('fbhint').textContent = '儲存失敗：' + e.message; };
+    nt.oninput = () => { DRAFT[id] = nt.value; };
+    el.querySelector('.st').onclick = async () => { try { FB = await rpc('sf2_admin_feedback', { p: { id, status: f.status === 'new' ? 'done' : 'new' } }); S.totals.feedback_new = FB.filter((x) => x.status === 'new').length; tiles(); renderFb(); } catch (e) { fail(e); } };
+    el.querySelector('.sv').onclick = async () => { try { FB = await rpc('sf2_admin_feedback', { p: { id, note: nt.value } }); delete DRAFT[id]; renderFb(); $('fbhint').textContent = '備註已儲存'; } catch (e) { fail(e); } }; });
+  if (keep) { const i = $('fblist').querySelector(`.fb[data-id="${keep[0]}"] .nt`); if (i) { i.focus(); i.setSelectionRange(keep[1], keep[2]); } }
+}
+const isDirty = () => !!SET && ($('sto').value.trim() !== (SET.notify_to || '') || $('son').checked !== !!SET.notify_on || $('skey').value.trim() !== '');
+function markDirty() { const d = isDirty(); $('ssave').disabled = !d; testBtn(); $('sdirty').hidden = !d; $('stn').hidden = !d; if (d) $('smsg').textContent = ''; }
+$('sform').oninput = markDirty; addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+let testing = false;
+function testBtn() { // the button only lights up when a test can go out; otherwise it says why
+  const why = !SET ? '' : isDirty() ? '先儲存變更才能測試' : [!SET.notify_to && '收信 Email', !SET.resend_set && 'Resend 金鑰'].filter(Boolean).join('、');
+  $('stest').disabled = testing || !SET || !!why; if (!testing && why !== $('stest').dataset.why) { $('stest').dataset.why = why; $('tmsg').textContent = why && !isDirty() ? '還缺 ' + why + '，設定後才能測試' : why; }
+}
+$('stest').onclick = async () => {
+  testing = true; testBtn(); $('tmsg').textContent = '寄送中…';
+  try { const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(URL_ + '/functions/v1/sf2-feedback', { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' }, body: '{"test":true}' }), j = await r.json().catch(() => ({}));
+    $('tmsg').textContent = j.ok ? `✓ 已寄到 ${SET.notify_to}，沒看到請找垃圾郵件匣` : '✕ 沒有寄出：' + (j.message || '錯誤 ' + r.status);
+  } catch (e) { $('tmsg').textContent = '✕ 沒有寄出：' + e.message; }
+  testing = false; testBtn();
+};
+function setStat() {
+  const s = SET, on = s.notify_on && s.notify_to && s.resend_set, sent = FB.find((f) => f.mailed), last = FB[0], row = (l, v) => `<div class="stat"><span>${l}</span><span>${v}</span></div>`, yes = (b, a, c) => `<span class="${b ? 'up' : 'down'}">${b ? '✓' : '✕'}</span> ${b ? a : c}`;
+  $('sstat').innerHTML = row('寄信通知', yes(on, '運作中', s.notify_on ? '還不會寄信' : '已關閉')) + row('Resend 金鑰', yes(s.resend_set, '已設定', '還沒設定')) + row('收信 Email', yes(!!s.notify_to, esc(s.notify_to), '還沒設定'))
+    + row('上次寄出', sent ? `${when(sent.created_at)}（${KIND[sent.kind]}，${esc(sent.nick || '匿名')}）` : '還沒寄過信') + row('最新一則回報', last ? `${when(last.created_at)} · ${last.mailed ? '已寄信' : '沒有寄信'}` : '還沒有回報');
 }
 async function loadSettings(p) {
-  try { const s = await rpc('sf2_admin_settings', { p: p || {} }); if (document.activeElement !== $('sto')) $('sto').value = s.notify_to || ''; $('son').checked = s.notify_on;
-    $('skey').placeholder = s.resend_set ? '已設定（留空 = 不變）' : 're_...（還沒設定）'; return s; } catch (e) { $('smsg').textContent = e.message; }
+  try { const was = isDirty(), s = await rpc('sf2_admin_settings', { p: p || {} }); SET = s; if (p || !was) { $('sto').value = s.notify_to || ''; $('son').checked = s.notify_on; }
+    if (p) $('skey').value = ''; $('skey').placeholder = s.resend_set ? '已設定（留空 = 不變）' : 're_...（還沒設定）'; setStat(); markDirty(); return s; } catch (e) { $('smsg').textContent = (p ? '儲存失敗：' : '') + e.message; }
 }
-$('ssave').onclick = async () => { $('smsg').textContent = '儲存中…'; const s = await loadSettings({ notify_to: $('sto').value, notify_on: $('son').checked, resend_key: $('skey').value }); $('skey').value = ''; if (s) $('smsg').textContent = '已儲存' + (s.resend_set && s.notify_to ? '：下一則回報會寄信到 ' + s.notify_to : '（還缺 ' + [!s.notify_to && '收信 Email', !s.resend_set && 'Resend 金鑰'].filter(Boolean).join('、') + '，暫時不會寄信）'); };
+$('sform').onsubmit = async (e) => { e.preventDefault(); if (!isDirty()) return; $('ssave').disabled = true; $('smsg').textContent = '儲存中…'; const s = await loadSettings({ notify_to: $('sto').value.trim(), notify_on: $('son').checked, resend_key: $('skey').value }); if (!s) { $('ssave').disabled = false; return; } $('smsg').textContent = '已儲存' + (!s.notify_on ? '：寄信通知已關閉' : s.resend_set && s.notify_to ? '：下一則回報會寄信到 ' + s.notify_to : '（還缺 ' + [!s.notify_to && '收信 Email', !s.resend_set && 'Resend 金鑰'].filter(Boolean).join('、') + '，暫時不會寄信）'); };
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') view('login'); });
 boot();
 </script>
