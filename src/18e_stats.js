@@ -77,6 +77,7 @@ class PlayStats {
    sf2-feedback (stored in sf2_feedback, mailed to the owner when set up; read on admin/index.html). Works on every copy of the
    game (Pages, desktop app, local file), unlike the statistics. */
 const FB_URL = 'https://xdacaaxopfntdwpvrdky.supabase.co/functions/v1/sf2-feedback';
+const NOTICE_KEY = 'sf2.fbNotice'; // '1' = the player ticked 以後不再通知
 class Feedback {
   constructor(app) {
     this.app = app; this.kind = 'bug'; const $ = (id) => document.getElementById(id); this.$ = $;
@@ -85,6 +86,20 @@ class Feedback {
     $('fbModal').addEventListener('keyup', (e) => e.stopPropagation());
     $('fbKind').querySelectorAll('button').forEach((b) => { b.onclick = () => { this.kind = b.dataset.v; this.mark(); }; });
     $('fbSend').onclick = () => this.send();
+    $('fnX').onclick = $('fnClose').onclick = () => this.closeNotice(); $('fnGo').onclick = () => { this.closeNotice(); this.kind = 'idea'; this.open(); };
+    $('fbNotice').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); this.closeNotice(); } });
+    $('fbNotice').addEventListener('keyup', (e) => e.stopPropagation());
+    this.notice();
+  }
+  // v72a (user 12-23): once per visit until 以後不再通知 is ticked. Not for our test tools (navigator.webdriver) unless window.__noticeForce.
+  notice() {
+    if (navigator.webdriver && !window.__noticeForce) return;
+    try { if (localStorage.getItem(NOTICE_KEY) === '1') return; } catch (e) { /* storage off: shown every time */ }
+    this.$('fbNotice').classList.add('on'); this.$('fnClose').focus();
+  }
+  closeNotice() {
+    if (this.$('fnNever').checked) try { localStorage.setItem(NOTICE_KEY, '1'); } catch (e) { /* */ }
+    this.$('fbNotice').classList.remove('on');
   }
   mark() { this.$('fbKind').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.kind)); }
   open() {

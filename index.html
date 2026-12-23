@@ -268,6 +268,10 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 .lb-lo #lbWarehouse{font-size:13px;padding:5px 10px}.lb-lo #lbLoadoutInfo{width:100%;font-size:13px;color:var(--dim)}.lb-lo #lbMsg{width:100%}
 #lobby .btn.start{width:300px;height:84px;font-size:34px;letter-spacing:4px;background:linear-gradient(180deg,#ffd257,#f39a12);color:#2a1700;border:2px solid #ffe08a;box-shadow:0 0 22px rgba(255,180,40,.35)}
 #lobby .btn.start.wait{background:linear-gradient(180deg,#5a6a7a,#2c3946);color:#cfd8e0;border-color:#7d8d9d;box-shadow:none;font-size:24px}
+#fbNotice{position:fixed;inset:0;z-index:290;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}#fbNotice.on{display:flex}
+#fbNotice .fnz{box-sizing:border-box;width:600px;max-width:94vw;max-height:92vh;overflow:auto;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:20px 26px 20px;color:#e6ebef;font-size:16px;line-height:1.7}
+#fbNotice header{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:21px}#fbNotice p{margin:12px 0 0}#fbNotice ul{margin:8px 0 0;padding-left:22px}#fbNotice .fn-where{font-size:14px;color:var(--dim)}
+#fbNotice .fn-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-top:18px}#fbNotice label{display:flex;gap:8px;align-items:center;cursor:pointer;font-size:15px}#fbNotice label input{width:18px;height:18px;margin:0}#fbNotice .fn-btns{display:flex;gap:10px}#fbNotice .fn-btns .btn{padding:8px 24px}
 #fbModal{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}#fbModal.on{display:flex}
 #fbModal .fbz{width:560px;max-width:94vw;background:#0f151b;border:1px solid var(--accent);border-radius:6px;padding:14px 18px 16px;display:flex;flex-direction:column;gap:10px}
 #fbModal header{display:flex;justify-content:space-between;align-items:center;font-size:17px}.fb-kind{display:flex;gap:8px}.fb-kind button{flex:1;padding:8px 0;font-size:15px;color:var(--dim);background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);border-radius:4px;cursor:pointer}
@@ -985,6 +989,15 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
   <div class="row-btns"><button class="btn" id="pResume">繼續遊戲</button><button class="btn ghost" id="pSettings">⚙ 設定</button><button class="btn ghost" id="pFeedback">⚑ 回報問題</button><button class="btn ghost" id="pLeave">離開對戰 → 回到房間</button></div>
   <div id="pOnline"></div>
   <div id="pMsg" style="margin-top:10px;color:var(--warn);font-size:14px"></div>
+</div></div>
+
+<!-- v72a notice at every visit: the feedback system is open (18e_stats.js Feedback.notice) -->
+<div id="fbNotice" role="dialog" aria-modal="true" aria-labelledby="fnTitle"><div class="fnz"><header><b id="fnTitle">📢 新增回報系統，歡迎給我們意見！</b><button class="btn ghost" id="fnX" aria-label="關閉">✕</button></header>
+  <p>我們現在新增了回報系統，大力徵求各位對遊戲的意見回饋與改善建議，例如：</p>
+  <ul><li>覺得介面太凌亂</li><li>想要調整某個模式</li><li>建議刪除特定槍枝</li><li>任何需要優化與調整的地方</li></ul>
+  <p>不論是什麼想法，我們都抱持完全開放的心態。感謝各位玩家的遊玩！</p>
+  <p class="fn-where">之後也可以隨時從大廳的「⚑ 回報」，或對戰中暫停選單的「⚑ 回報問題」告訴我們。</p>
+  <div class="fn-foot"><label><input type="checkbox" id="fnNever"> 以後不再通知</label><div class="fn-btns"><button class="btn ghost" id="fnClose">關閉</button><button class="btn" id="fnGo">⚑ 我要回報</button></div></div>
 </div></div>
 
 <!-- v68x feedback window (hub ⚑ 回報 / pause 回報問題) -->
@@ -32673,6 +32686,7 @@ var PlayStats = class {
   }
 };
 var FB_URL = "https://xdacaaxopfntdwpvrdky.supabase.co/functions/v1/sf2-feedback";
+var NOTICE_KEY = "sf2.fbNotice";
 var Feedback = class {
   static {
     __name(this, "Feedback");
@@ -32701,6 +32715,38 @@ var Feedback = class {
       };
     });
     $("fbSend").onclick = () => this.send();
+    $("fnX").onclick = $("fnClose").onclick = () => this.closeNotice();
+    $("fnGo").onclick = () => {
+      this.closeNotice();
+      this.kind = "idea";
+      this.open();
+    };
+    $("fbNotice").addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeNotice();
+      }
+    });
+    $("fbNotice").addEventListener("keyup", (e) => e.stopPropagation());
+    this.notice();
+  }
+  // v72a (user 12-23): once per visit until 以後不再通知 is ticked. Not for our test tools (navigator.webdriver) unless window.__noticeForce.
+  notice() {
+    if (navigator.webdriver && !window.__noticeForce) return;
+    try {
+      if (localStorage.getItem(NOTICE_KEY) === "1") return;
+    } catch (e) {
+    }
+    this.$("fbNotice").classList.add("on");
+    this.$("fnClose").focus();
+  }
+  closeNotice() {
+    if (this.$("fnNever").checked) try {
+      localStorage.setItem(NOTICE_KEY, "1");
+    } catch (e) {
+    }
+    this.$("fbNotice").classList.remove("on");
   }
   mark() {
     this.$("fbKind").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === this.kind));
