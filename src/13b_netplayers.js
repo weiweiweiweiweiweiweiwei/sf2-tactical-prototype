@@ -102,6 +102,7 @@ class NetPlayer extends Human {
     this.slideT = 0; this.mantleT = 0; this.damageLog.clear(); this.game.refit(this);
     this.arsenal.resetLoadout();
     this.model.root.visible = true; this.model.head.visible = true; this.model.root.position.copy(this.motor.pos); if (this.tag) this.tag.visible = true;
+    if (this.game.net && this.game.net.onSpawn) this.game.net.onSpawn(this); // v73b
   }
   remove() {
     this.alive = false; this.removed = true; this.game.scene.remove(this.model.root);

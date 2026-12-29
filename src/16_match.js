@@ -18,6 +18,16 @@ import { createRule } from './15b_rules.js';
    scoring, grenades, freeze time. All mode-specific logic lives in
    the Rule state machine (TDM / Elimination / Relic / Domination).
    ===================================================================== */
+// v73b a team's respawn ground (Match.makeRespawns), as shares of the way between the bases: `way` on foot, `D` as the crow flies.
+// A map's def.respawn overrides single values; its keep(p) can rule places out (Sky City: its trams, the edge)
+const RESPAWN = {
+  side: 0.46,   // own half: the walk home is at most this share of the walk home + the walk to the enemy's base
+  reach: 0.45,  // round the base: at most this × way from it …
+  fwd: 0.2,     // … or round a forward zone: within this × D of it
+  foe: 0.5,     // never within this × D of the enemy's base
+  detour: 1.7,  // no far corners: base → point → enemy's base at most this × way
+  base: 0.08,   // clear of the base itself, which has its own spawn points: this × D
+};
 class Match {
   constructor(app, config) {
     this.app = app; this.config = config; this.def = MAPS[config.map]; this.mode = config.mode; this.rule = config.rule;
@@ -100,7 +110,7 @@ class Match {
     for (const b of this.bots) this.wantGun(b.def); // v67l the guns in play: their models load during the countdown (Match._gunQueue)
     this.combatants.forEach((c, i) => { c.netId = i + 1; this.refit(c); }); this.netSeq = this.combatants.length; // v25: stable ids (network snapshots, seeded spread)
     this.spawns = { alpha: this.makeSpawns('alpha'), bravo: this.makeSpawns('bravo') }; this.pruneSpawnLOS();
-    this.respawnPts = this.makeRespawns(); // v68p SF2's random respawn points
+    this.respawnPts = this.makeRespawns(); // v68p SF2's random respawn points, v73b a list per team
     this.roamPts = this.makeRoamPoints(); this.hq = { alpha: new TeamHQ(this, 'alpha'), bravo: new TeamHQ(this, 'bravo') }; // v68p the bots' team HQs (SF2 SFHeadQuarters)
     this.spawnLOS = this.checkSpawnLOS(); window.__debug = Object.assign(window.__debug || {}, { map: def.id, spawnLOS: this.spawnLOS.visible > 0, spawnLOSPairs: this.spawnLOS });
     this.playerModel = app.soldiers.create(this.player.team, 'm4'); this.playerModel.root.scale.setScalar(this.def.traversal ? 1 : CFG.player.bodyScale); this.playerModel.root.visible = false; this.scene.add(this.playerModel.root); // third-person you, for killcams
@@ -250,65 +260,87 @@ class Match {
     return { visible, pairs: A.length * B.length, minDist: Math.round(minDist) };
   }
 
-  // v11 COD-style forward spawn: in respawn modes on big maps, respawn at the safest forward zone nearest the team's fight
-  // (no enemy within 45 m, no enemy line of sight to it); otherwise the main base.
-  _forwardZone(team) {
-    const F = this.fwdSpawns && this.fwdSpawns[team];
-    if (!F || !F.length || !this.rules.respawns || this.rules.attack || this.phase !== 'live') return null;
-    const mates = this.combatants.filter((c) => c.alive && c.team === team), foes = this.combatants.filter((c) => c.alive && c.team !== team);
-    if (!mates.length) return null;
-    const cen = new THREE.Vector3(); for (const c of mates) cen.add(c.motor.pos); cen.divideScalar(mates.length);
-    const main = this.spawns[team].pts[0], eye = new THREE.Vector3(), tgt = new THREE.Vector3();
-    let best = null, bd = main ? Math.hypot(main.x - cen.x, main.z - cen.z) - 12 : Infinity;
-    for (const f of F) {
-      const d = Math.hypot(f.c.x - cen.x, f.c.z - cen.z); if (d >= bd) continue;
-      let safe = true;
-      for (const e of foes) {
-        const de = e.motor.pos.distanceTo(f.c); if (de < 45) { safe = false; break; }
-        if (de < 110 && this.collision.segmentClear(e.eyePos(eye), tgt.set(f.c.x, f.c.y + CFG.player.eye, f.c.z))) { safe = false; break; }
-      }
-      if (safe) { best = f; bd = d; }
-    }
-    return best;
-  }
-  /* v68p SF2's random respawn (user 12-05: you do not come back where you started — SF2 respawns you somewhere quieter, near a
-     teammate and away from the fight). SFGameInfo.BaseChoosePlayerStart → SFRandomRespawn.GetPlayerStartByDefault once the map has
-     respawn-only starts (bOnlyUseToRespawn) and the player has died: every (teammate, respawn point) pair with the point within
-     FriendRadiusForRespawn 20 m of the teammate (height counts ×8) and no enemy within the point's EnemyRadiusForRespawn (15.2 m, or
-     its own: Desert Camp's 25.4 m), not used in the last 1.5 s; teammates with 4+ teammates within 30 m are skipped when the team has
-     more than 4 (no spawning into a crowd); best = closest to the teammate / farthest from the enemies (friendD²/R² − (enemyD²/r² − 1));
-     else a random point with no enemy within its radius; else the point farthest from the enemies. The first spawn of a round stays at
-     the base. SF2 maps use their own points (tools/sf2_respawn.py; a map with none respawns at its bases, like SF2's Cannon); the other
-     maps get points spread over their walkable floor (farthest-point sampling of the nav graph). docs/research/sf2/respawn-and-roaming.md */
+  /* v73b where a team comes back (user 12-29: people turned up in odd places — v68p spread one list over the whole map, far corners and
+     roofs first, and both teams drew from it). Every team has its own points: on its own half (walked, not as the crow flies), round its base
+     and its forward zones, clear of the enemy's base — all in proportion to the way between the bases (RESPAWN; a map's def.respawn overrides).
+     SF2's maps keep SF2's own points where they are (tools/sf2_respawn.py), only shared out between the teams; on the other maps they are
+     spread over the team's floor, on good ground only (_goodGround). → { alpha: [{ p, er, spare }], bravo: [...] }; null: this map respawns at its
+     bases (SF2's Cannon has no respawn points). tools/_respawnmap.mjs draws them, tools/_respawntest.mjs tests them. */
   makeRespawns() {
-    const def = this.def;
-    if (def.respawnPoints) { const r = def.respawnPoints(this); if (r !== undefined) return r; } // (null: this map respawns at its bases)
-    const nav = this.nav, A = this.spawns.alpha.pts, B = this.spawns.bravo.pts; if (!nav || !A.length || !B.length) return null;
-    const cen = (P) => P.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(P.length), ca = cen(A), cb = cen(B);
-    // the part of the graph both bases reach (no island a soldier cannot walk out of)
-    const s0 = nav.nearest(A[0], false); if (!s0) return null;
-    const seen = new Uint8Array(nav.nodes.length), stack = [s0.id]; seen[s0.id] = 1;
-    while (stack.length) { const id = stack.pop(); for (const e of nav.nodes[id].edges) if (!seen[e.to] && nav.nodes[e.to].ok) { seen[e.to] = 1; stack.push(e.to); } }
-    let pool = nav.valid.filter((n) => seen[n.id] && Math.hypot(n.p.x - ca.x, n.p.z - ca.z) > 12 && Math.hypot(n.p.x - cb.x, n.p.z - cb.z) > 12);
-    if (pool.length > 24000) { const k = Math.ceil(pool.length / 24000); pool = pool.filter((_, i) => i % k === 0); }
-    const H = CFG.player.height, col = this.collision, open = (n) => { let c = 0; nav.near(n.p, 3.2, (m) => { if (m.ok && Math.abs(m.p.y - n.p.y) < 0.5 && Math.hypot(m.p.x - n.p.x, m.p.z - n.p.z) < 3.2) c++; }); return c; };
-    const oc = []; for (let i = 0; i < pool.length; i += Math.max(1, Math.floor(pool.length / 200))) oc.push(open(pool[i])); oc.sort((a, b) => a - b);
-    const thr = Math.max(2, Math.floor((oc[oc.length >> 1] || 0) * 0.75)); // (open ground: as many neighbours as most of the map's nodes have — the graphs' spacing differs)
-    const cells = new Set(pool.map((n) => Math.floor(n.p.x / 4) + ',' + Math.floor(n.p.z / 4))).size, K = clamp(Math.round(cells / 10), 12, 72);
-    const out = [], dmin = new Float32Array(pool.length).fill(1e9), mx = (ca.x + cb.x) / 2, mz = (ca.z + cb.z) / 2;
-    let cur = pool.reduce((b, n, i) => (Math.hypot(n.p.x - mx, n.p.z - mz) < Math.hypot(pool[b].p.x - mx, pool[b].p.z - mz) ? i : b), 0);
-    const eye = new THREE.Vector3(), to = new THREE.Vector3();
-    for (let guard = 0; out.length < K && guard < K * 4 && cur >= 0; guard++) {
-      const n = pool[cur]; dmin[cur] = -1;
-      if (open(n) >= thr && col.fits(n.p.x, n.p.y + 0.05, n.p.z, 0.42, H)) {
-        let yaw = Math.atan2(-(mx - n.p.x), -(mz - n.p.z)), best = -1; eye.set(n.p.x, n.p.y + CFG.player.eye, n.p.z); // facing: the most open of 8 ways (ties: the map's middle)
-        for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, dx = -Math.sin(a), dz = -Math.cos(a); let len = 0; for (const L of [3, 7, 13]) { if (col.segmentClear(eye, to.set(eye.x + dx * L, eye.y, eye.z + dz * L))) len = L; else break; } if (len > best + 0.5) { best = len; yaw = a; } }
-        const p = n.p.clone(); p.spawnYaw = yaw; out.push({ p, er: 15.24, t: -9 });
-        for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0) { const d = (pool[i].p.x - n.p.x) ** 2 + (pool[i].p.z - n.p.z) ** 2 + ((pool[i].p.y - n.p.y) * 4) ** 2; if (d < dmin[i]) dmin[i] = d; }
-      } else { for (let i = 0; i < pool.length; i++) if (dmin[i] >= 0 && pool[i].p.distanceToSquared(n.p) < 2.5) dmin[i] = -1; } // a cramped spot: drop its neighbours too
-      cur = -1; let bd = -1; for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) { bd = dmin[i]; cur = i; }
+    const def = this.def, nav = this.nav, A = this.spawns.alpha.pts, B = this.spawns.bravo.pts, own = def.respawnPoints ? def.respawnPoints(this) : undefined;
+    if (own === null || !nav || !nav.valid.length || !A.length || !B.length) return null;
+    const Q = { ...RESPAWN, ...def.respawn }, flat = (p, q) => Math.hypot(p.x - q.x, p.z - q.z), cen = (P) => P.reduce((t, p) => t.add(p), new THREE.Vector3()).divideScalar(P.length);
+    const base = { alpha: cen(A), bravo: cen(B) }, D = flat(base.alpha, base.bravo), way = { alpha: this._walkTo(A[0]), bravo: this._walkTo(B[0]) }, out = {};
+    const AB = way.bravo[nav.nearest(A[0], false).id]; // (Infinity: no floor joins the bases — Sky City's towers: each team has the whole of its own)
+    for (const [team, foe] of [['alpha', 'bravo'], ['bravo', 'alpha']]) {
+      const me = way[team], him = way[foe], F = ((this.fwdSpawns && this.fwdSpawns[team]) || []).map((z) => z.c);
+      const mine = (p, i) => me[i] < Infinity && me[i] <= Q.side * (me[i] + him[i]) && me[i] + him[i] <= Q.detour * AB && flat(p, base[foe]) >= Q.foe * D && (!Q.keep || Q.keep(p));
+      const near = (p, i) => (me[i] <= Q.reach * AB || F.some((c) => flat(p, c) <= Q.fwd * D)) && flat(p, base[team]) > Q.base * D;
+      if (own) out[team] = own.filter((r) => { const n = nav.nearest(r.p, false); return n && mine(r.p, n.id); });
+      else out[team] = this._spreadPoints(nav.valid.filter((n) => mine(n.p, n.id) && near(n.p, n.id)), base);
     }
-    return out.length >= 6 ? out : null;
+    return out.alpha.length >= 4 && out.bravo.length >= 4 ? out : null;
+  }
+  // how far every nav node is from p on foot (m; Infinity: no way). Links go both ways, except on the baked Apex graphs (a drop)
+  _walkTo(p) {
+    const N = this.nav.nodes, d = new Float64Array(N.length).fill(Infinity), s = this.nav.nearest(p, false); if (!s) return d;
+    let into = null; if (this.builder.navBaked) { into = N.map(() => []); for (const n of N) for (const e of n.edges) into[e.to].push({ to: n.id, cost: e.cost }); }
+    const B = [[s.id]]; d[s.id] = 0; // (a bucket per metre)
+    for (let k = 0; k < B.length; k++) for (const i of B[k] || []) {
+      const c = d[i]; if (c < k) continue; // (reached by a shorter way since)
+      for (const e of into ? into[i] : N[i].edges) { const v = c + e.cost; if (v < d[e.to] && N[e.to].ok) { d[e.to] = v; (B[v | 0] || (B[v | 0] = [])).push(e.to); } }
+    }
+    return d;
+  }
+  // a point for every 5 walkable 4 m squares of the pool (10–40), each as far from the others as can be (farthest-point sampling); then 40–120
+  // spare spots between them (the more, the smaller the ground), corridors and corners too, for when the enemy is all over the team's half and
+  // only a place he cannot see will do
+  _spreadPoints(pool, base) {
+    const nav = this.nav, out = [], L = pool.length; if (!L) return out;
+    const open = (n) => { let c = 0; nav.near(n.p, 3.2, (m) => { if (m.ok && Math.abs(m.p.y - n.p.y) < 0.5 && Math.hypot(m.p.x - n.p.x, m.p.z - n.p.z) < 3.2) c++; }); return c; };
+    const oc = []; for (let i = 0; i < L; i += Math.max(1, Math.floor(L / 200))) oc.push(open(pool[i])); oc.sort((a, b) => a - b);
+    const thr = Math.max(2, Math.floor(oc[oc.length >> 1] * 0.75)); // (open ground: as many neighbours as most of this floor has — the graphs' spacing differs)
+    const K = clamp(Math.round(new Set(pool.map((n) => Math.floor(n.p.x / 4) + ',' + Math.floor(n.p.z / 4))).size / 5), 10, 40), MAX = K + clamp(160 - 3 * K, 40, 120);
+    const X = Float32Array.from(pool, (n) => n.p.x), Y = Float32Array.from(pool, (n) => n.p.y * 2), Z = Float32Array.from(pool, (n) => n.p.z), left = new Float32Array(L).fill(1e9); // (height counts double)
+    // left: squared distance to the nearest point so far; −1 = done with. after(i, …): node i has become a point (or was bad ground) → the next one
+    const after = (c, r2, ok) => { const x = X[c], y = Y[c], z = Z[c]; let far = 0, next = -1; for (let i = 0; i < L; i++) { let q = left[i]; if (q < 0) continue; const d = (X[i] - x) * (X[i] - x) + (Y[i] - y) * (Y[i] - y) + (Z[i] - z) * (Z[i] - z); if (d < r2) { left[i] = -1; continue; } if (ok && d < q) left[i] = q = d; if (q > far) { far = q; next = i; } } return next; };
+    const mx = (base.alpha.x + base.bravo.x) / 2, mz = (base.alpha.z + base.bravo.z) / 2, at = [];
+    let cur = 0; for (let i = 1; i < L; i++) if ((X[i] - mx) ** 2 + (Z[i] - mz) ** 2 < (X[cur] - mx) ** 2 + (Z[cur] - mz) ** 2) cur = i; // (the first one nearest to the front line)
+    for (const spare of [false, true]) {
+      if (spare) { left.fill(1e9); cur = at.length ? -1 : cur; for (const i of at) cur = after(i, 4, true); }
+      for (let guard = spare ? 3 * (MAX - K) : 500; guard > 0 && cur >= 0 && out.length < (spare ? MAX : K); guard--) {
+        const n = pool[cur], ok = open(n) >= (spare ? thr / 2 : thr) && this._goodGround(n, spare);
+        if (ok) { const p = n.p.clone(); p.spawnYaw = null; out.push({ p, er: 15.24, spare }); at.push(cur); } // (null: _openYaw when somebody comes back there)
+        cur = after(cur, ok ? 4 : 1, ok); // (no two points within 2 m)
+      }
+    }
+    return out;
+  }
+  // fit to come back on: room to stand up, level, at least half of the ways round open (a spare spot: two, a corridor), not up on something
+  // (roof, ledge, rock: the floor falls away on several sides, or most of the floor round about lies lower), and neither a crevice nor a dead end
+  _goodGround(n, spare = false) {
+    const nav = this.nav, N = nav.nodes, col = this.collision, T = col.terrain, p = n.p, H = this.player.motor.standHeight; if (!col.fits(p.x, p.y + 0.05, p.z, 0.42, H + 0.25)) return false;
+    let ways = 0, drops = 0;
+    for (let k = 0; k < 8; k++) {
+      const dx = Math.sin(k * Math.PI / 4), dz = Math.cos(k * Math.PI / 4); let y = p.y, s = 0.7;
+      for (; s < 3; s += 0.7) {
+        const x = p.x + dx * s, z = p.z + dz * s, g = col.groundBelow(x, y + 0.6, z, 0.05, 1.8);
+        if (!g) { if (T && T.heightAt(x, z) > y) { if (s < 1) return false; } else { const d = col.groundBelow(x, y + 0.3, z, 0.05, 60); if (!d || y - d.y > 1.5) drops++; } break; } // (the hillside, or an edge)
+        if (s < 1 && Math.abs(g.y - y) > 0.4 * s) return false;
+        if (!col.fits(x, g.y + 0.35, z, 0.25, H - 0.4)) break; y = g.y;
+      }
+      if (s >= 3) ways++;
+    }
+    if (ways < (spare ? 2 : 4) || drops > 1) return false;
+    const low = new Map(), sq = (q) => Math.floor(q.x / 2) + ',' + Math.floor(q.z / 2); nav.near(p, 10, (m) => { if (m.ok && !(low.get(sq(m.p)) <= m.p.y)) low.set(sq(m.p), m.p.y); });
+    const ys = [...low.values()].sort((a, b) => a - b); if (p.y - ys[ys.length >> 1] > 1.6 && !col.raycast(TMP_V1.set(p.x, p.y + H, p.z), TMP_V2.set(0, 1, 0), 40, false)) return false; // (an upper floor under a roof is fine)
+    // the floor within an 8 m walk, and where the next 3 m lead: ≥ 12 squares of 2 m (spare: 10) with ways out in clearly different directions, or ≥ 22
+    const c = new Map([[n.id, 0]]), Q = [n.id], floor = new Set(), out = [];
+    for (const i of Q) for (const e of N[i].edges) { const v = c.get(i) + e.cost; if (v > 11 || !N[e.to].ok || c.get(e.to) <= v) continue; c.set(e.to, v); Q.push(e.to); }
+    for (const [i, v] of c) if (v <= 8) floor.add(sq(N[i].p)); else out.push(Math.atan2(N[i].p.x - p.x, N[i].p.z - p.z));
+    if (floor.size < (spare ? 10 : 12) || !out.length) return false;
+    out.sort((a, b) => a - b); let gap = out[0] + 2 * Math.PI - out[out.length - 1]; for (let i = 1; i < out.length; i++) gap = Math.max(gap, out[i] - out[i - 1]);
+    return floor.size >= 22 || 2 * Math.PI - gap >= 1.2;
   }
   // v68p the bots' roam points (TeamHQ): the reachable floor sampled evenly (farthest-point, ~1 per 6 walkable 4 m cells, 16–120),
   // the map's own patrol waypoints included
@@ -327,39 +359,56 @@ class Match {
     while (out.length < K) { let bi = -1, bd = 4; for (let i = 0; i < pool.length; i++) if (dmin[i] > bd) { bd = dmin[i]; bi = i; } if (bi < 0) break; out.push(pool[bi].p.clone()); mark(pool[bi].p); }
     return out;
   }
-  _randomRespawn(team, who = null) {
-    const R = this.respawnPts; if (!R || !R.length || !this.rules.respawns || this.phase !== 'live') return null;
-    const now = this.time, FR2 = 20 * 20, HW = 8, members = this.combatants.filter((c) => c.team === team && !c.removed);
-    let mates = members.filter((c) => c.alive && c !== who);
-    const foes = this.combatants.filter((c) => c.alive && c.team !== team && !c.removed);
-    if (members.length > 4) mates = mates.filter((m) => { let n = 0; for (const o of mates) if (o !== m && o.motor.pos.distanceToSquared(m.motor.pos) < 30 * 30) n++; return n < 4; });
-    const ed = new Map(), foeD2 = (r) => { let d = ed.get(r); if (d === undefined) { d = Infinity; for (const f of foes) d = Math.min(d, f.motor.pos.distanceToSquared(r.p)); ed.set(r, d); } return d; };
-    const cands = [];
-    for (const m of mates) for (const r of R) {
-      if (now - r.t < 1.5) continue;
-      const dx = r.p.x - m.motor.pos.x, dz = r.p.z - m.motor.pos.z, dy = (r.p.y - m.motor.pos.y) * HW, fd2 = dx * dx + dz * dz + dy * dy;
-      if (fd2 >= FR2) continue;
-      const e2 = foeD2(r), er2 = r.er * r.er; if (e2 - er2 <= 0) continue;
-      cands.push([fd2 / FR2 - (Math.min(e2, 1e6) / er2 - 1), r]);
+  // the most open of 8 ways to face at p (alike: the one nearest to yaw)
+  _openYaw(p, yaw) {
+    const eye = TMP_V1.set(p.x, p.y + (this.player.pace || CFG.player).eye, p.z), to = TMP_V2; let best = yaw, bl = -1;
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
+      const a = yaw + k * Math.PI / 4, dx = -Math.sin(a), dz = -Math.cos(a); let len = 0;
+      for (const L of [3, 7, 13]) { if (!this.collision.segmentClear(eye, to.set(eye.x + dx * L, eye.y, eye.z + dz * L))) break; len = L; }
+      if (len > bl) { bl = len; best = a; }
     }
-    cands.sort((a, b) => a[0] - b[0]);
-    const eye = TMP_V1, at = TMP_V2, free = (r) => {
-      for (const c of this.combatants) if (c.alive && !c.removed && c.motor.pos.distanceToSquared(r.p) < 0.95 * 0.95) return false;
-      at.set(r.p.x, r.p.y + CFG.player.eye, r.p.z); let n = 0; // (ours: not in an enemy's open view within 50 m — at most 4 rays a point)
-      for (const f of foes) { if (f.motor.pos.distanceToSquared(r.p) > 2500) continue; if (++n > 4) break; if (this.collision.segmentClear(f.eyePos(eye), at)) return false; }
-      return true;
-    };
-    let sel = null;
-    for (let i = 0; i < cands.length && i < 12 && !sel; i++) if (free(cands[i][1])) sel = cands[i][1];
-    if (!sel) { const sh = R.slice(); for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; }
-      for (const r of sh) if (now - r.t >= 1.5 && foeD2(r) > r.er * r.er && free(r)) { sel = r; break; } }
-    if (!sel) for (const r of R) if (!sel || foeD2(r) > foeD2(sel)) sel = r;
-    if (!sel) return null;
-    sel.t = now; return sel.p;
+    return best;
+  }
+  // nobody stands there (0.95 m: nobody comes back inside another soldier)
+  _spotFree(p) { for (const c of this.combatants) if (c.alive && !c.removed && c.motor.pos.distanceToSquared(p) < 0.95 * 0.95) return false; return true; }
+  // an enemy within 80 m would have a soldier who comes back at p in sight (head or chest)
+  _spotSeen(p, foes) {
+    const eye = TMP_V1, at = TMP_V2, col = this.collision, h = (this.player.pace || CFG.player).eye;
+    for (const f of foes) { if (f.motor.pos.distanceToSquared(p) > 6400) continue; f.eyePos(eye); if (col.segmentClear(eye, at.set(p.x, p.y + h, p.z)) || col.segmentClear(eye, at.set(p.x, p.y + h * 0.65, p.z))) return true; }
+    return false;
+  }
+  /* v73b where `who` comes back (the host decides; a client gets the place with the snapshot, NetClient._self). A spot is safe when no enemy
+     is within its radius or would see him there, nobody stands on it and the team has not used it in the last 1.5 s. In this order:
+     1 SF2's rule on the team's own points (SFRandomRespawn.GetPlayerStartByDefault, docs/research/sf2/respawn-and-roaming.md): the points
+       within 20 m of a live teammate (height counts ×8); teammates with 4+ teammates within 30 m are left out when the team has more than 4
+       (no spawning into a crowd); best = closest to the teammate / furthest from the enemies (friendD²/R² − (enemyD²/r² − 1))
+     2 any other of the team's own points   3 its forward zones, the one furthest from the enemies first   4 its base
+     5 nothing is safe: of all these and the spare spots a free one no enemy sees, far from them rather than near; if they see every one of
+       them, the furthest. Never the map at large */
+  _respawnSpot(team, who = null) {
+    const now = this.time, all = (this.respawnPts && this.respawnPts[team]) || [], R = all.filter((r) => !r.spare), FR2 = 20 * 20, foes = this.combatants.filter((c) => c.alive && c.team !== team && !c.removed), dist = new Map(), seen = new Map();
+    const foe2 = (p) => { let d = dist.get(p); if (d === undefined) { d = Infinity; for (const f of foes) d = Math.min(d, f.motor.pos.distanceToSquared(p)); dist.set(p, d); } return d; };
+    const sight = (p) => { let v = seen.get(p); if (v === undefined) seen.set(p, v = this._spotSeen(p, foes)); return v; };
+    const fresh = (p) => now - (p.usedT ?? -9) >= 1.5, safe = (p, er) => fresh(p) && foe2(p) > er * er && this._spotFree(p) && !sight(p), use = (p) => { p.usedT = now; if (p.spawnYaw === null) p.spawnYaw = this._openYaw(p, this.spawns[team].yaw); return p; };
+    const some = (l, n = l.length) => { l = l.slice(); for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l.slice(0, n); };
+    const members = this.combatants.filter((c) => c.team === team && !c.removed); let mates = members.filter((c) => c.alive && c !== who);
+    if (members.length > 4) mates = mates.filter((m) => { let n = 0; for (const o of mates) if (o !== m && o.motor.pos.distanceToSquared(m.motor.pos) < 30 * 30) n++; return n < 4; });
+    const by = new Map();
+    for (const m of mates) for (const r of R) {
+      const q = m.motor.pos, dx = r.p.x - q.x, dz = r.p.z - q.z, dy = (r.p.y - q.y) * 8, d2 = dx * dx + dz * dz + dy * dy, er2 = r.er * r.er; if (d2 >= FR2 || foe2(r.p) <= er2) continue;
+      const v = d2 / FR2 - (Math.min(foe2(r.p), 1e6) / er2 - 1); if (!(by.get(r) <= v)) by.set(r, v);
+    }
+    for (const [r] of [...by].sort((a, b) => a[1] - b[1])) if (safe(r.p, r.er)) return use(r.p);
+    for (const r of some(R)) if (!by.has(r) && safe(r.p, r.er)) return use(r.p);
+    const F = ((this.fwdSpawns && this.fwdSpawns[team]) || []).slice().sort((a, b) => foe2(b.c) - foe2(a.c)).flatMap((z) => { const l = some(z.pts, 8); for (const p of l) p.spawnYaw ??= z.yaw; return l; });
+    for (const p of F) if (safe(p, 15.24)) return use(p);
+    const home = some(this.spawns[team].pts, 16); for (const p of home) if (safe(p, 8)) return use(p);
+    const last = [...all.map((r) => r.p), ...F, ...home].filter((p) => this._spotFree(p)).map((p) => [p, (fresh(p) ? 1e3 : 0) + Math.sqrt(foe2(p)) * (0.75 + Math.random() / 2)]).sort((a, b) => b[1] - a[1]);
+    const best = last.find(([p]) => !sight(p)) || last[0]; return best ? use(best[0]) : null;
   }
   pickSpawn(team, taken = [], forward = true, who = null) {
-    if (forward) { const r = this._randomRespawn(team, who); if (r) return r; }
-    const fw = forward ? this._forwardZone(team) : null, S = fw || this.spawns[team];
+    if (forward && this.rules.respawns && this.phase === 'live') { const p = this._respawnSpot(team, who); if (p) return p; }
+    const S = this.spawns[team]; // the first spawn, a round's start: the base
     let best = S.pts[0], bestScore = -Infinity;
     for (const p of S.pts) {
       let enemy = 99, mate = 99;

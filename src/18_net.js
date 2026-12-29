@@ -240,6 +240,9 @@ class NetHost {
   onRound(ev, a, b) { for (const [peer] of this.peers) this.t.send(peer, ev === 'start' ? { k: 'round', ev, n: a } : { k: 'round', ev, w: a || null, why: String(b || '').slice(0, 30) }); }
   onShot(c, from, to, def) { if (this.peers.size && this.shots.length < 120) this.shots.push({ id: c.netId, w: NET_WI[def.id] ?? 0, from: [from.x, from.y, from.z], to: [to.x, to.y, to.z], t: this.m.time, n: (this.shotN = ((this.shotN || 0) + 1) & 255) }); }
   onHit(attacker, victim, kind, point) { if (attacker.isNet && attacker.peer) this.t.send(attacker.peer, { k: 'hit', kind, pt: point ? v3arr(point) : null }); }
+  // v73b which way a friend faces where he comes back. The snapshot cannot say it: the commands he sent before it reached him have turned
+  // him back to where he looked when he died
+  onSpawn(np) { this.t.send(np.peer, { k: 'spawn', life: np.life & 255, yaw: np.yaw }); }
   onRemoteDamaged(np, amount, from) { this.t.send(np.peer, { k: 'dmg', amt: Math.round(amount), hp: Math.max(0, Math.round(np.hp)), from: v3arr(from) }); }
   onFlash(np, s) { this.t.send(np.peer, { k: 'flash', s: +s.toFixed(3) }); }
   onKill(victim, killer, def, head, dir, opts) {
@@ -294,6 +297,8 @@ class NetClient {
       if (kind !== 'body' || m.time - m.lastHitSnd > 0.04) { m.audio.hit(kind); m.lastHitSnd = m.time; }
       if (d.pt && (kind === 'armor' || kind === 'break')) m.effects.shield(new THREE.Vector3(...d.pt)); // v58 Apex shield sparks
       if (d.pt && kind !== 'shield' && kind !== 'armor') m.effects.blood(new THREE.Vector3(...d.pt), m.camera.getWorldDirection(new THREE.Vector3()), kind === 'head' ? 18 : 10);
+    } else if (d.k === 'spawn') { // v73b (NetHost.onSpawn; if the snapshot was faster he is turned now, unless he has looked round since)
+      const p = m.player; this.facing = { life: d.life, yaw: Number(d.yaw) || 0 }; if (p.alive && ((p.life || 0) & 255) === d.life && p.yaw === this.faced) p.yaw = this.facing.yaw;
     } else if (d.k === 'dmg') { const p = m.player; if (p.alive) { p.hp = d.hp; p.onDamaged(d.amt, null, new THREE.Vector3(...d.from)); } }
     else if (d.k === 'flash') { m.app.post.flash(d.s, 0.6 + 4.2 * d.s); m.audio.deafen(d.s * 0.9, 1 + 3 * d.s); }
     else if (d.k === 'roster') { if (d.add) this._ghost(d.add); if (d.remove) this._unghost(d.remove); }
@@ -362,7 +367,7 @@ class NetClient {
   // our own soldier: respawns and health come from the host; position is predicted here and only nudged back if it drifted
   _self(s, e) {
     const m = this.m, p = m.player;
-    if (e.alive && e.life !== ((p.life || 0) & 255)) { p.respawn(new THREE.Vector3(e.x, e.y, e.z), e.yaw); p.life = e.life; m.app.hud.showDeath(false); this.hist.fill(undefined); return; }
+    if (e.alive && e.life !== ((p.life || 0) & 255)) { const f = this.facing; p.respawn(new THREE.Vector3(e.x, e.y, e.z), f && f.life === e.life ? f.yaw : e.yaw); this.faced = p.yaw; p.life = e.life; m.app.hud.showDeath(false); this.hist.fill(undefined); return; }
     if (!p.alive || !e.alive) return;
     if (m.apex) { // v58 Apex: health and shield also come back (regen), so take the host's values as they are
       if (s.shMax > (p.maxShield || 0) && p.maxShield) { m.app.hud.toast(`護盾升級 LV${APEX.shields.indexOf(s.shMax) + 1}（${s.shMax}）`); m.audio.uxCue('levelup'); }
