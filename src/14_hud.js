@@ -45,6 +45,22 @@ class HUD {
   applyStyle() { this.el.root.classList.toggle('minimal', Settings.data.hudStyle !== 'panel'); } // v19: SF2 minimal HUD (default) or the v5 panel HUD
 
   show(on) { this.el.root.classList.toggle('hidden', !on); if (!on) { this.showDeath(false); this.scoreboard(null); } }
+  // v73a everything a fight can put on the screen, painted once under the loading screen (above it, at 1/255 opacity: Chrome paints nothing it
+  // would not show). The browser builds a GPU pipeline the first time it paints an effect — a medal's shadow and flash, the red edge, a
+  // blurred panel — and the game stood still meanwhile: on a player's first visit 0.26 s the first time he was hit and 0.28 s at his
+  // first kill (tools/_hudwarm.mjs). No sounds, and nothing left behind (startMatch resets the HUD next)
+  async warm() {
+    const $ = (id) => document.getElementById(id), E = this.el, emb = $('emb'), up = [E.root, E.sb, E.death, $('killcam'), E.freeze], pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), gun = Object.keys(WEAPON_ICONS)[0];
+    E.root.classList.remove('hidden'); for (const e of up) e.classList.add('warm', 'on');
+    this.hitmarker('kill'); this.points('+0'); this.announce(' ', ' '); this.killNote(' ', 'headshot'); this.killfeed('·', 'alpha', gun ? { id: gun, name: '' } : '·', '·', 'bravo', true, true, true); $('embRow').innerHTML = emblemSVG('kill');
+    this.damage(60, 0.6); this.dd[0].el.style.opacity = E.vig.style.opacity = E.lowhp.style.opacity = E.white.style.opacity = E.hint.style.opacity = '1'; for (const n of this.nis) n.style.opacity = '1';
+    E.reload.style.display = E.protect.style.display = 'block'; this.setScope(true, 1, 'bender'); this.toast(' '); this.interact(' ');
+    emb.querySelector('.ei').innerHTML = Object.keys(EMBLEMS).map(emblemSVG).join(''); emb.querySelector('.t').textContent = emb.querySelector('.gh').textContent = 'First Kill'; emb.querySelector('.ez').textContent = '擊殺'; // (every medal, one over the other)
+    for (const how of ['flash', 'slam', 'side']) { emb.classList.remove('show', 'slam', 'flash', 'side'); void emb.offsetWidth; emb.classList.add('show', how); await pause(550); }
+    emb.classList.remove('show', 'slam', 'flash', 'side'); for (const e of up) e.classList.remove('warm', 'on'); E.root.classList.add('hidden');
+    for (const e of [E.vig, E.lowhp, E.white, E.hint]) e.style.opacity = '0'; for (const n of this.nis) n.style.opacity = '0'; E.reload.style.display = E.protect.style.display = 'none';
+    for (const e of [E.hm, E.points, E.ann, $('killNote')]) e.classList.remove('show'); this.reset();
+  }
   reset() {
     this.el.kf.innerHTML = ''; this.feed.length = 0; this.cache = {}; this.vignette = 0; this.white = 0;
     this.emblemClear(); this.embQ = []; this.setScope(false, 0); this.showDeath(false); this.freeze(false); this.roundBanner(null); this.spectate(null); this.killcam(false); this.el.root.classList.remove('kcHide');

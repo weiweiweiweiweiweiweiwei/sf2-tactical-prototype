@@ -193,7 +193,7 @@ class BotAI {
   setPath(target, noisy = true) {
     if (this.bot.motor.climbing && this.pathIdx < this.path.length) return; // never re-plan halfway up a ladder
     const hq = this.game.hq && this.game.hq[this.bot.team]; // (v68p routes bend around where teammates were just shot)
-    this.goal = target.clone(); this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null);
+    this.goal = target.clone(); this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null, true);
     if (this.path.length && this.path[0].distanceTo(this.bot.motor.pos) < 1.2) this.path.shift();
     this.pathIdx = 0; this.stuckT = 0;
   }
@@ -350,7 +350,7 @@ class BotAI {
     const m = this.bot.motor;
     while (this.pathIdx < this.path.length) {
       const t = this.path[this.pathIdx], dx = t.x - m.pos.x, dz = t.z - m.pos.z, dy = t.y - m.pos.y;
-      if (dx * dx + dz * dz < 0.3 && Math.abs(dy) < 1.6 && !(this.game.def.traversal && dy > 0.5)) { this.pathIdx++; this._corner(); continue; } // (under a jump target: not there yet)
+      if (dx * dx + dz * dz < 0.3 && Math.abs(dy) < 1.6 && !(this.game.def.traversal && dy > 0.5)) { this.pathIdx++; this.game.nav.more(this.path, this.pathIdx + 2); this._corner(); continue; } // (under a jump target: not there yet)
       const prev = this.pathIdx > 0 ? this.path[this.pathIdx - 1] : null;
       m.climbInput = (t.ladder || (prev && prev.ladder)) ? (dy > 0.02 ? 1 : dy < -0.3 ? -1 : m.climbing ? 1 : 0) : 0; // keep climbing until over the lip
       const d = Math.hypot(dx, dz) || 1; let wx = dx / d, wz = dz / d;

@@ -6,7 +6,7 @@ import { MapBuilder } from './06_mapbuilder.js';
 import { setKTX2Renderer } from './07u_apex.js';
 import { HDRI_BASE, MAPS, drawMapPreview } from './07_maps.js';
 import { InputManager } from './08_nav_input.js';
-import { SoldierFactory, WeaponModels, ensureGunModels, gunModelReady, loadGunModels } from './09_models.js';
+import { SoldierFactory, WeaponModels, ensureGunModels, gunModelReady, loadGunModels, loadGunPics } from './09_models.js';
 import { BTN, CmdBuilder } from './12b_cmd.js';
 import { esc, safeName } from './12c_netutil.js';
 import { BOT_NAMES } from './13_bots.js';
@@ -64,7 +64,10 @@ class App {
     AudioEngine.onSamples = () => { if (this.audio.ambKind && this.audio.ambKind !== 'none') this.audio.setAmbience(this.audio.ambKind); };
     setTimeout(() => AudioEngine.loadSamples(), 1200);
     setTimeout(() => { try { this.makeIcons(); } catch (e) { console.warn('weapon icons', e); } }, 400);
-    this.thumbStart = performance.now() + 1500; this._queueThumbs([...PRIMARY_IDS, ...SECONDARY_IDS]); // v20 armory card renders, built in the lobby's idle frames
+    // v20 armory card renders. v73a they and the line icons come ready-made (assets/guns/pics.js, tools/_gunpics.mjs): drawing them here, in the lobby of
+    // every visit, loaded all 122 gun models and kept them — 2.5 GB of the page's memory, 1.8 GB of the graphics card's. A gun the file lacks is drawn as before
+    this.thumbStart = performance.now() + 1500;
+    loadGunPics().then((P) => { this.thumbs = { ...P.cards, ...this.thumbs }; for (const id in P.icons || {}) WEAPON_ICONS[id] = WEAPON_ICONS[id] || P.icons[id]; this.hud.iconsReady(); this._queueThumbs([...PRIMARY_IDS, ...SECONDARY_IDS]); });
     requestAnimationFrame((t) => this.loop(t));
     this.netBoot();
   }
@@ -806,9 +809,10 @@ class App {
     } else if (this.netHostRoom) new NetHost(this, m, new LoopbackTransport(this.netHostRoom, this.netOpts)); // v25: friends in the same browser can join this match
     else this.attachHost(); // v27: the room's friends join this match
     this.audio.setAcoustics(ACOUSTICS[def.acoustics] || ACOUSTICS.outdoor); this.audio.setAmbience(def.ambience);
+    this._loadoutPics(); m.loadGuns(1500);
     // cinematic "screenshot" of the real map behind the loading text
     this.state = 'shot'; this.shotT = 0; ld.classList.add('shot'); this.loadTarget = 1; this.loadLabel = '即將部署';
-    await sleep(1700);
+    await Promise.all([sleep(1700), this.hud.warm()]); // (v73a the HUD's effects painted once meanwhile)
     if (this.state !== 'shot') return;
     ld.classList.remove('on', 'shot');
     this.hud.reset(); this.hud.show(true); this.hud.setWeapon(m.weapons);
@@ -1077,11 +1081,16 @@ class App {
     if (this.$('warehouse').classList.contains('on')) this.renderWarehouse();
   }
 
+  // the cards' pictures (3D renders; nothing to do once made). v73a startMatch makes them under the loading screen: at the first F1–F3 of a
+  // match the game stood still for 0.8–1 s if the lobby had not come round to these guns yet
+  _loadoutPics() {
+    const ids = [...activeLoadouts().flatMap((l) => [l.primary, l.secondary]), 'he', 'smoke', 'flash'].filter((id) => !(this.thumbs && this.thumbs[id])); if (!ids.length) return; // (they come with assets/guns/pics.js)
+    if (!this.whR) this._initPreview(); this._makeThumbs(ids);
+  }
   // v45 F1–F3: the three sets as cards in the middle of the screen (SF2), the picked one lit; fades out after ~2 s
   showLoadoutPicker(pick, cur) {
     const el = this.$('loPick'), LO = activeLoadouts();
-    if (!this.whR) this._initPreview();
-    this._makeThumbs([...LO.flatMap((l) => [l.primary, l.secondary]), 'he', 'smoke', 'flash']);
+    this._loadoutPics();
     const img = (id) => { const src = (this.thumbs && this.thumbs[id]) || WEAPON_ICONS[id] || ''; return src ? `<img src="${src}" alt="">` : ''; };
     el.innerHTML = LO.map((l, i) => `<div class="lp${i === pick ? ' on' : ''}${i === cur ? ' cur' : ''}">
       <div class="g p">${img(l.primary)}<span>${WEAPON_DEFS[l.primary].name}</span></div>

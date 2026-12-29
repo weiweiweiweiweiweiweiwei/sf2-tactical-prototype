@@ -23,6 +23,9 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 
 /* =================== HUD =================== */
 #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#hud.warm,#scoreboard.warm,#death.warm,#killcam.warm{z-index:21;opacity:.004;pointer-events:none} /* v73a HUD.warm: painted over the loading screen, seen by nobody */
+#hud.warm #emb .ttl,#hud.warm #emb .gh,#hud.warm #emb .ei,#hud.warm #emb .ei svg{animation-duration:.6s!important} /* (long enough to be painted: a busy browser skips a 0.1 s one) */
+#hud.warm #emb .ei{position:relative}#hud.warm #emb .ei svg{position:absolute;inset:0}
 #hud .z{zoom:var(--ui,1)}
 #crosshair{position:absolute;left:50%;top:50%;width:0;height:0;--gap:6px;--len:8px;--th:2px}
 #crosshair .ch{position:absolute;background:var(--ch);box-shadow:0 0 0 1px rgba(0,0,0,.55)}
@@ -126,7 +129,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 #emb .gh{position:absolute;left:0;top:0;opacity:0;pointer-events:none}
 #emb.slam .ttl{animation:embSlam .2s cubic-bezier(.2,.7,.3,1) both}
 #emb.slam .gh{animation:embGhost .2s ease-out both}
-@keyframes embSlam{0%{transform:scale(3.1) translateX(14%);opacity:.35;filter:blur(1px)}100%{transform:none;opacity:1;filter:none}}
+@keyframes embSlam{0%{transform:scale(3.1) translateX(14%);opacity:.35}100%{transform:none;opacity:1}} /* (v73a no blur on the way in: every width of a shrinking blur is a shader of its own for the browser to build — up to 0.5 s standing still for 0.2 s of a 1 px softness) */
 @keyframes embGhost{0%{transform:scale(3.1) translateX(40%);opacity:.45}100%{transform:scale(1) translateX(0);opacity:0}}
 #emb.flash .ei svg{animation:embFlash .1s steps(1) both}
 @keyframes embFlash{0%{filter:brightness(0) invert(1)}100%{filter:none}}

@@ -41,10 +41,10 @@ class Arsenal {
   }
   // Weapon pickup: swap the gun in slot i (keeps the picked-up gun's remaining ammo).
   replaceSlot(i, def, ammo, reserve) {
-    const cur = i === this.index;
+    const cur = i === this.index, [w] = this._make([def]); // (v73a made first: if it cannot be, the old gun stays in the hands)
     if (cur) this.exitADS();
     const old = this.weapons[i]; old.holster(); old.vm.group.visible = false;
-    const [w] = this._make([def]); w.ammo = ammo; w.reserveAmmo = reserve; this.weapons[i] = w;
+    w.ammo = ammo; w.reserveAmmo = reserve; this.weapons[i] = w;
     if (cur) { w.equip(); w.vm.group.visible = true; this.drawT = 1; this.trigger = false; }
     this.onInventory();
   }

@@ -59,7 +59,7 @@ class Terrain {
     }
   }
 }
-const TERRAIN_G = { x: 0, z: 0 }, TRI_P = new THREE.Vector3();
+const TERRAIN_G = { x: 0, z: 0 }, TRI_P = new THREE.Vector3(), SEG_D = new THREE.Vector3();
 
 /* =====================================================================
    v60 TRIANGLE COLLISION — a map's real geometry (the Apex maps) instead of boxes: true slopes, thin props and door frames
@@ -105,14 +105,18 @@ class TriSoup {
     this.n = m; this.v = v.subarray(0, m * 9); this.nrm = nrm.subarray(0, m * 3); this.bb = bb.subarray(0, m * 6); this.cls = cls.subarray(0, m);
     this.tmat = mats ? tm.subarray(0, m) : null; this.lastTri = -1; // lastTri: the floor groundAt picked
     this.material = material; this.collider = { kind: 'tri', material, surface: material, blocksMove: true, blocksShot: true, penetrable: false };
-    // grid (CSR): cell key → triangle indices
-    const C = 2, counts = new Map(); // 2 m cells: dense prop collision (≈1 M triangles) keeps each body test to a few dozen
-    const each = (t, fn) => { const o = t * 6; for (let ix = Math.floor(this.bb[o] / C); ix <= Math.floor(this.bb[o + 3] / C); ix++) for (let iz = Math.floor(this.bb[o + 2] / C); iz <= Math.floor(this.bb[o + 5] / C); iz++) fn((ix + 4096) * 8192 + (iz + 4096)); };
-    for (let t = 0; t < m; t++) each(t, (k) => counts.set(k, (counts.get(k) || 0) + 1));
-    this.cells = new Map(); let total = 0; for (const [k, c] of counts) { this.cells.set(k, [total, 0]); total += c; }
-    this.refs = new Int32Array(total);
-    for (let t = 0; t < m; t++) each(t, (k) => { const e = this.cells.get(k); this.refs[e[0] + e[1]++] = t; });
-    this.C = C; this.mark = new Uint32Array(m); this.stamp = 0;
+    // grid (CSR): cell → triangle indices. v73a one flat index over the triangles' extent (it was a Map of [start, count] pairs: a hash
+    // lookup per cell of every ray and every body test)
+    const C = 2; let gx0 = Infinity, gz0 = Infinity, gx1 = -Infinity, gz1 = -Infinity; // 2 m cells: dense prop collision (≈1 M triangles) keeps each body test to a few dozen
+    for (let o = 0; o < m * 6; o += 6) { gx0 = Math.min(gx0, bb[o]); gz0 = Math.min(gz0, bb[o + 2]); gx1 = Math.max(gx1, bb[o + 3]); gz1 = Math.max(gz1, bb[o + 5]); }
+    this.C = C; this.gx = Math.floor(gx0 / C) || 0; this.gz = Math.floor(gz0 / C) || 0; this.gw = m ? Math.floor(gx1 / C) - this.gx + 1 : 0; this.gh = m ? Math.floor(gz1 / C) - this.gz + 1 : 0;
+    const { gx, gz, gw, gh } = this, cs = this.cs = new Uint32Array(gw * gh + 1);
+    const each = (t, fn) => { const o = t * 6; for (let ix = Math.floor(bb[o] / C) - gx, x1 = Math.floor(bb[o + 3] / C) - gx; ix <= x1; ix++) for (let iz = Math.floor(bb[o + 2] / C) - gz, z1 = Math.floor(bb[o + 5] / C) - gz; iz <= z1; iz++) fn(ix * gh + iz); };
+    for (let t = 0; t < m; t++) each(t, (c) => { cs[c + 1]++; });
+    for (let c = 0; c < gw * gh; c++) cs[c + 1] += cs[c];
+    const at = cs.slice(0, gw * gh), refs = this.refs = new Int32Array(cs[gw * gh]);
+    for (let t = 0; t < m; t++) each(t, (c) => { refs[at[c]++] = t; });
+    this.mark = new Uint32Array(m); this.stamp = 0; this.rayT = 0;
   }
   matOf(t) { const k = this.penOf(t); return TRI_FX[k] || k; } // the surface effects and footsteps know
   penOf(t) { return this.tmat && t >= 0 ? TRI_SURFACES[this.tmat[t]] || this.material : this.material; } // v68m the PEN class
@@ -124,22 +128,30 @@ class TriSoup {
   }
   // every triangle whose cell overlaps the xz rectangle, once
   each(minX, minZ, maxX, maxZ, fn) {
-    const C = this.C, s = ++this.stamp, mk = this.mark;
-    for (let ix = Math.floor(minX / C); ix <= Math.floor(maxX / C); ix++) for (let iz = Math.floor(minZ / C); iz <= Math.floor(maxZ / C); iz++) {
-      const e = this.cells.get((ix + 4096) * 8192 + (iz + 4096)); if (!e) continue;
-      for (let j = e[0], end = e[0] + e[1]; j < end; j++) { const t = this.refs[j]; if (mk[t] === s) continue; mk[t] = s; if (fn(t) === true) return true; }
+    const { C, gx, gz, gw, gh, cs, refs, mark } = this, s = ++this.stamp;
+    const x0 = Math.max(0, Math.floor(minX / C) - gx), x1 = Math.min(gw - 1, Math.floor(maxX / C) - gx), z0 = Math.max(0, Math.floor(minZ / C) - gz), z1 = Math.min(gh - 1, Math.floor(maxZ / C) - gz);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) { const t = refs[j]; if (mark[t] === s) continue; mark[t] = s; if (fn(t) === true) return true; }
     }
     return false;
   }
-  // does a body's box (feet at y, height h, half width r) touch a blocking triangle?
+  // does a body's box (feet at y, height h, half width r) touch a blocking triangle? (v73a blocks and groundAt walk the cells themselves:
+  // they are most of a bot's step and of a path's smoothing, and a callback per triangle cost more than the test)
   blocks(x, y, z, r, h) {
     r -= 0.005; // touching is not overlapping: a body flush against a curb's face is not inside it
-    const x0 = x - r, x1 = x + r, z0 = z - r, z1 = z + r, y0 = y + 0.01, y1 = y + h, bb = this.bb;
-    return this.each(x0, z0, x1, z1, (t) => {
-      const o = t * 6, lo = this.cls[t] === 0 ? y0 + FLOOR_SKIN : y0;
-      if (lo >= y1 || bb[o] > x1 || bb[o + 3] < x0 || bb[o + 2] > z1 || bb[o + 5] < z0 || bb[o + 1] > y1 || bb[o + 4] < lo) return false;
-      return triBox(this.v, t * 9, this.nrm, t * 3, (x0 + x1) / 2, (lo + y1) / 2, (z0 + z1) / 2, r, (y1 - lo) / 2, r);
-    });
+    const x0 = x - r, x1 = x + r, z0 = z - r, z1 = z + r, y0 = y + 0.01, y1 = y + h, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, cls, v, nrm } = this, s = ++this.stamp;
+    const ix0 = Math.max(0, Math.floor(x0 / C) - gx), ix1 = Math.min(gw - 1, Math.floor(x1 / C) - gx), iz0 = Math.max(0, Math.floor(z0 / C) - gz), iz1 = Math.min(gh - 1, Math.floor(z1 / C) - gz);
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+        const t = refs[j], o = t * 6; if (bb[o + 1] > y1 || bb[o] > x1 || bb[o + 3] < x0 || bb[o + 2] > z1 || bb[o + 5] < z0) continue;
+        const lo = cls[t] === 0 ? y0 + FLOOR_SKIN : y0; if (lo >= y1 || bb[o + 4] < lo || mark[t] === s) continue; mark[t] = s;
+        if (triBox(v, t * 9, nrm, t * 3, cx, (lo + y1) / 2, cz, r, (y1 - lo) / 2, r)) return true;
+      }
+    }
+    return false;
   }
   // how deep a body's box sits in the triangles it overlaps (sum over them of how far it reaches past each plane): a wedged body
   // may only move so this shrinks — out of the wall, never on through it
@@ -158,57 +170,55 @@ class TriSoup {
   }
   // highest floor at or below y + up (and above y − down) under the footprint: five points at 0.7 r, or (full) nine at r; null if none
   groundAt(x, y, z, r, down, up = 0.02, full = false) {
-    if (!r) return this.floorAt(x, y, z, down, up); // (v68g one point: the five / nine would all be the same one)
-    let best = -Infinity, bt = -1; const q = full ? r : r * 0.7, pts = [[x, z], [x - q, z - q], [x + q, z - q], [x - q, z + q], [x + q, z + q]], v = this.v, bb = this.bb, top = y + up, bot = y - down;
-    if (full) pts.push([x - q, z], [x + q, z], [x, z - q], [x, z + q]);
-    this.each(x - q, z - q, x + q, z + q, (t) => {
-      if (this.cls[t] !== 0) return false;
-      const o = t * 6; if (bb[o + 1] > top || bb[o + 4] < bot) return false;
-      const i = t * 9;
-      for (const [px, pz] of pts) {
-        if (px < bb[o] || px > bb[o + 3] || pz < bb[o + 2] || pz > bb[o + 5]) continue;
-        const hy = triHeight(v, i, px, pz);
-        if (hy !== null && hy <= top && hy >= bot && hy > best) { best = hy; bt = t; }
+    const q = full ? r : r * 0.7, top = y + up, bot = y - down, n = r ? (full ? 9 : 5) : 1; // (v68g r 0: one point — casings, corpses, dropped guns)
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, cls, v } = this, s = ++this.stamp;
+    const ix0 = Math.max(0, Math.floor((x - q) / C) - gx), ix1 = Math.min(gw - 1, Math.floor((x + q) / C) - gx), iz0 = Math.max(0, Math.floor((z - q) / C) - gz), iz1 = Math.min(gh - 1, Math.floor((z + q) / C) - gz);
+    let best = -Infinity, bt = -1;
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+        const t = refs[j]; if (cls[t] !== 0) continue;
+        const o = t * 6; if (bb[o + 1] > top || bb[o + 4] < bot || bb[o + 4] < best - 0.01 || mark[t] === s) continue; mark[t] = s;
+        for (let k = 0; k < n; k++) {
+          const px = x + FOOT_X[k] * q, pz = z + FOOT_Z[k] * q; if (px < bb[o] || px > bb[o + 3] || pz < bb[o + 2] || pz > bb[o + 5]) continue;
+          const hy = triHeight(v, t * 9, px, pz); if (hy !== null && hy <= top && hy >= bot && hy > best) { best = hy; bt = t; }
+        }
       }
-      return false;
-    });
-    this.lastTri = bt;
-    return best === -Infinity ? null : best;
-  }
-  // v68g groundAt for a single point (r = 0: casings, corpses, dropped guns — thousands of calls a step while shooting), no allocation
-  floorAt(x, y, z, down, up = 0.02) {
-    let best = -Infinity, bt = -1; const v = this.v, bb = this.bb, top = y + up, bot = y - down, cls = this.cls;
-    this.each(x, z, x, z, (t) => {
-      if (cls[t] !== 0) return false;
-      const o = t * 6; if (bb[o + 1] > top || bb[o + 4] < bot || x < bb[o] || x > bb[o + 3] || z < bb[o + 2] || z > bb[o + 5]) return false;
-      const hy = triHeight(v, t * 9, x, z);
-      if (hy !== null && hy <= top && hy >= bot && hy > best) { best = hy; bt = t; }
-      return false;
-    });
+    }
     this.lastTri = bt;
     return best === -Infinity ? null : best;
   }
   // first triangle along a ray (2D DDA over the grid) → { t, n: [nx, ny, nz] } or null
   raycast(o, d, maxDist, accept = null) { // (v68m accept(tri): only triangles it passes)
-    const C = this.C, ax = Math.abs(d.x), az = Math.abs(d.z), v = this.v;
-    let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1;
+    const hit = this._ray(o, d, maxDist, accept, false);
+    return hit < 0 ? null : { t: this.rayT, n: [this.nrm[hit * 3], this.nrm[hit * 3 + 1], this.nrm[hit * 3 + 2]], tri: hit };
+  }
+  // v73a is anything in the way? (line of sight: the first triangle found settles it, no need for the nearest)
+  rayAny(o, d, maxDist) { return this._ray(o, d, maxDist, null, true) >= 0; }
+  // the triangle hit (its distance in rayT) or −1. v73a a triangle that is wholly above or below the stretch of the ray inside a cell cannot be
+  // hit there: it is passed over (not marked — a big one can still be hit in the next cell)
+  _ray(o, d, maxDist, accept, any) {
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, v } = this, ax = Math.abs(d.x), az = Math.abs(d.z), dy = d.y, s = ++this.stamp;
+    let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1, t0 = 0;
     const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1, tdx = ax > 1e-9 ? C / ax : Infinity, tdz = az > 1e-9 ? C / az : Infinity;
     let tmx = ax > 1e-9 ? (sx > 0 ? (ix + 1) * C - o.x : o.x - ix * C) / ax : Infinity, tmz = az > 1e-9 ? (sz > 0 ? (iz + 1) * C - o.z : o.z - iz * C) / az : Infinity;
-    const s = ++this.stamp, mk = this.mark;
     for (let guard = 0; guard < 4096; guard++) {
-      const e = this.cells.get((ix + 4096) * 8192 + (iz + 4096));
-      if (e) for (let j = e[0], end = e[0] + e[1]; j < end; j++) {
-        const t = this.refs[j]; if (mk[t] === s) continue; mk[t] = s;
-        const h = rayTri(v, t * 9, o, d, best); if (h >= 0 && h < best && (!accept || accept(t))) { best = h; hit = t; }
+      const cx = ix - gx, cz = iz - gz, tExit = Math.min(tmx, tmz);
+      if (cx >= 0 && cx < gw && cz >= 0 && cz < gh) {
+        const c = cx * gh + cz, ya = o.y + dy * (t0 - 0.05), yb = o.y + dy * Math.min(tExit + 0.05, best), lo = Math.min(ya, yb) - 0.01, hi = Math.max(ya, yb) + 0.01;
+        for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+          const t = refs[j], b = t * 6; if (bb[b + 1] > hi || bb[b + 4] < lo || mark[t] === s) continue; mark[t] = s;
+          const h = rayTri(v, t * 9, o, d, best); if (h >= 0 && h < best && (!accept || accept(t))) { best = h; hit = t; if (any) return t; }
+        }
       }
-      const tExit = Math.min(tmx, tmz);
       if (hit >= 0 && best <= tExit) break;
       if (tExit >= maxDist) break;
-      if (tmx < tmz) { tmx += tdx; ix += sx; } else { tmz += tdz; iz += sz; }
+      t0 = tExit; if (tmx < tmz) { tmx += tdx; ix += sx; } else { tmz += tdz; iz += sz; }
     }
-    return hit < 0 ? null : { t: best, n: [this.nrm[hit * 3], this.nrm[hit * 3 + 1], this.nrm[hit * 3 + 2]], tri: hit };
+    this.rayT = best; return hit;
   }
 }
+const FOOT_X = [0, -1, 1, -1, 1, -1, 1, 0, 0], FOOT_Z = [0, -1, -1, 1, 1, 0, 0, -1, 1]; // the footprint's points: the middle, the corners, the sides
 // height of a triangle's plane at (x, z) if the point is inside its xz projection, else null
 function triHeight(v, i, x, z) {
   const ax = v[i], ay = v[i + 1], az = v[i + 2], bx = v[i + 3], by = v[i + 4], bz = v[i + 5], cx = v[i + 6], cy = v[i + 7], cz = v[i + 8];
@@ -226,20 +236,21 @@ function rayTri(v, i, o, d, maxT) {
   const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, w = (d.x * qx + d.y * qy + d.z * qz) * inv; if (w < 0 || u + w > 1) return -1;
   const t = (e2x * qx + e2y * qy + e2z * qz) * inv; return t > 1e-4 && t < maxT ? t : -1;
 }
-// triangle vs axis-aligned box (centre c, half extents e) — separating axis test (Akenine-Möller)
+// triangle vs axis-aligned box (centre c, half extents e) — separating axis test (Akenine-Möller). v73a written out (it built 13 arrays a
+// call: with 16 soldiers most of the match's garbage)
 function triBox(v, i, nrm, ni, cx, cy, cz, ex, ey, ez) {
   const v0x = v[i] - cx, v0y = v[i + 1] - cy, v0z = v[i + 2] - cz, v1x = v[i + 3] - cx, v1y = v[i + 4] - cy, v1z = v[i + 5] - cz, v2x = v[i + 6] - cx, v2y = v[i + 7] - cy, v2z = v[i + 8] - cz;
-  const f = [[v1x - v0x, v1y - v0y, v1z - v0z], [v2x - v1x, v2y - v1y, v2z - v1z], [v0x - v2x, v0y - v2y, v0z - v2z]];
-  for (const [fx, fy, fz] of f) { // the 9 edge × axis tests
-    for (const [axx, axy, axz] of [[0, -fz, fy], [fz, 0, -fx], [-fy, fx, 0]]) {
-      const p0 = v0x * axx + v0y * axy + v0z * axz, p1 = v1x * axx + v1y * axy + v1z * axz, p2 = v2x * axx + v2y * axy + v2z * axz;
-      const r = ex * Math.abs(axx) + ey * Math.abs(axy) + ez * Math.abs(axz);
-      if (Math.min(p0, p1, p2) > r || Math.max(p0, p1, p2) < -r) return false;
-    }
-  }
   if (Math.min(v0x, v1x, v2x) > ex || Math.max(v0x, v1x, v2x) < -ex || Math.min(v0y, v1y, v2y) > ey || Math.max(v0y, v1y, v2y) < -ey || Math.min(v0z, v1z, v2z) > ez || Math.max(v0z, v1z, v2z) < -ez) return false;
-  const nx = nrm[ni], ny = nrm[ni + 1], nz = nrm[ni + 2], dd = nx * v0x + ny * v0y + nz * v0z, r = ex * Math.abs(nx) + ey * Math.abs(ny) + ez * Math.abs(nz);
-  return Math.abs(dd) <= r;
+  const nx = nrm[ni], ny = nrm[ni + 1], nz = nrm[ni + 2]; if (Math.abs(nx * v0x + ny * v0y + nz * v0z) > ex * Math.abs(nx) + ey * Math.abs(ny) + ez * Math.abs(nz)) return false;
+  let fx = v1x - v0x, fy = v1y - v0y, fz = v1z - v0z; // the 9 edge × axis tests, an edge at a time: edge × x, × y, × z
+  for (let k = 0; k < 3; k++) {
+    const gx = Math.abs(fx), gy = Math.abs(fy), gz = Math.abs(fz);
+    let a = v0z * fy - v0y * fz, b = v1z * fy - v1y * fz, c = v2z * fy - v2y * fz, r = ey * gz + ez * gy; if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    a = v0x * fz - v0z * fx; b = v1x * fz - v1z * fx; c = v2x * fz - v2z * fx; r = ex * gz + ez * gx; if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    a = v0y * fx - v0x * fy; b = v1y * fx - v1x * fy; c = v2y * fx - v2x * fy; r = ex * gy + ey * gx; if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    if (k === 0) { fx = v2x - v1x; fy = v2y - v1y; fz = v2z - v1z; } else { fx = v0x - v2x; fy = v0y - v2y; fz = v0z - v2z; }
+  }
+  return true;
 }
 
 /* =====================================================================
@@ -473,10 +484,10 @@ class CollisionWorld {
     const n = new THREE.Vector3(h.n[0], h.n[1], h.n[2]); if (n.dot(d) > 0) n.negate();
     return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), pen: this.tris.penOf(h.tri), tri: h.tri, penetrable: false };
   }
-  raycast(o, d, maxDist, ignorePenetrable = false) {
+  raycast(o, d, maxDist, ignorePenetrable = false, tris = true) { // (tris false: segmentClear has asked them already)
     let best = null, bestT = maxDist, terrT = -1, triH = null;
     if (this.terrain) { terrT = this.terrain.raycast(o, d, maxDist); if (terrT >= 0) bestT = terrT; } // terrain first: shortens the grid walk
-    if (this.tris) { triH = this.tris.raycast(o, d, bestT); if (triH) { bestT = triH.t; terrT = -1; } }
+    if (tris && this.tris) { triH = this.tris.raycast(o, d, bestT); if (triH) { bestT = triH.t; terrT = -1; } }
     const s = ++this.stamp;
     this._walk(o, d, maxDist, (l, tExit) => {
       for (const b of l) {
@@ -496,10 +507,11 @@ class CollisionWorld {
   }
 
   segmentClear(a, b, ignorePenetrable = false) {
-    const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+    const d = SEG_D.subVectors(b, a), len = d.length();
     if (len < 1e-4) return true;
     d.divideScalar(len);
-    return this.raycast(a, d, len - 0.02, ignorePenetrable) === null;
+    if (this.tris) { if (this.tris.rayAny(a, d, len - 0.02)) return false; if (!this.boxes.length && !this.ramps.length && !this.terrain) return true; } // (v73a the triangles first, and any hit settles it)
+    return this.raycast(a, d, len - 0.02, ignorePenetrable, false) === null;
   }
 }
 

@@ -117,7 +117,7 @@ class Match {
     // v67l the warm frame also draws what a fight adds later (Match._warmGroup), once, under the loading screen: their shadow-depth
     // programs exist only after a first shadow pass (a body is the first skinned shadow caster — 150 ms at the first kill)
     const wg = this._warm; if (wg) { wg.position.copy(this.player.motor.pos); wg.traverse((o) => { o.frustumCulled = false; }); this.scene.add(wg); app.renderer.shadowMap.needsUpdate = true; }
-    app.post.render(0.016, true);
+    this._drawHidden(() => app.post.render(0.016, true));
     if (wg) this.scene.remove(wg);
     progress(1, '準備完成');
     this.running = true;
@@ -609,6 +609,19 @@ class Match {
     for (const m of this.effects.warmMeshes()) add(m); // v68k the particle batches (smoke, puffs, fire, flashes) and the in-smoke veil
     return g;
   }
+  // v73a a frame with what waits hidden for its moment in it (scorch marks, bullet holes, the far soldiers' bodies, your other guns). A compiled
+  // program is finished by the driver only when something is first drawn with it: 0.35–0.45 s frozen on an Intel GPU at the first explosion or the
+  // first dropped gun, although all had been compiled at load (tools/_replay.mjs). Lights stay off: their number is in every shader. (Tried as well:
+  // the map outside the view, and one particle in the empty smoke and fire batches. No measurable difference, 3 runs each on NVIDIA and Intel)
+  _drawHidden(draw) {
+    const hid = [], lit = (o) => { let l = false; o.traverse((c) => { l = l || c.isLight; }); return l; };
+    for (const sc of [this.scene, this.weapons.scene]) sc.traverse((o) => {
+      if (!o.visible && !lit(o)) hid.push(o);
+    });
+    for (const o of hid) o.visible = true;
+    try { draw(); }
+    finally { for (const o of hid) o.visible = false; }
+  }
   // v67l a gun whose model is not loaded yet (v65j: only your own loadouts are, at load) used to be fetched and parsed the
   // moment the first one dropped: 50–100 ms of this thread for the GLB, then its textures' upload — a frozen frame in the
   // middle of a fight, on the host for everyone. Now it waits for a moment a hitch costs nothing: outside the fight (the
@@ -622,13 +635,24 @@ class Match {
     const def = Q.shift(); this._gunBusy = true;
     ensureGunModels([def]).catch(() => {}).then(() => { this._gunBusy = false; this._warmGunTextures(def); this._iconsDue = true; });
   }
+  // v73a the same under the loading screen, one after the other for as long as it lasts anyway (App.startMatch): since the lobby no longer loads
+  // every gun, these are the guns the bots carry
+  async loadGuns(ms) {
+    const Q = this._gunQ || [], end = performance.now() + ms; if (this._gunBusy) return; this._gunBusy = true;
+    while (Q.length && performance.now() < end) { const def = Q.shift(); await ensureGunModels([def]).catch(() => {}); this._warmGunTextures(def); }
+    this._gunBusy = false; this._iconsDue = true;
+  }
   // v68g …and its textures (and shaders) go to the GPU right away, still in the calm moment: three uploads a texture at its first draw, which was
   // the first time that gun dropped — mid-fight, 70–300 ms frozen at a kill (tools/out/_newprogs.mjs)
   _warmGunTextures(def) {
     if (!gunModelReady(def) || !this.app.renderer.initTexture) return;
     try { const m = this.app.models.dropModel(def), seen = new Set();
       m.traverse((o) => { for (const mt of o.material ? [].concat(o.material) : []) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap']) { const t = mt[k]; if (t && !seen.has(t)) { seen.add(t); this.app.renderer.initTexture(t); } } });
-      this.app.post.compileAsync(m, this.camera, this.scene); // (its shaders too: a scope's glass is a material of its own — 300 ms at its first drop)
+      // its shaders too (a scope's glass is a material of its own — 300 ms at its first drop), and v73a drawn once, under the floor (_drawHidden)
+      this.app.post.compileAsync(m, this.camera, this.scene).then(() => {
+        if (!this.running || this.app.match !== this || (this.phase === 'live' && this.player.alive)) return;
+        const p = this.player.motor.pos; m.position.set(p.x, p.y - 3, p.z); m.traverse((o) => { o.frustumCulled = false; }); this.scene.add(m); this.app.post.render(0, this.player.alive); this.scene.remove(m);
+      });
     } catch (e) { /* no model: nothing to upload */ }
   }
 
@@ -900,6 +924,7 @@ class Match {
   clientGot(e) {
     const def = WEAPON_DEFS[NET_WEAPONS[e.w | 0]], ws = this.weapons, i = e.i | 0;
     if (!Match.isGun(def) || !ws.weapons[i] || ws.weapons[i].def.slot !== def.slot) return;
+    if (!gunModelReady(def)) { const life = this.player.life; ensureGunModels([def]).then(() => { if (this.player.alive && this.player.life === life && gunModelReady(def)) this.clientGot(e); }); return; } // (v73a as in pickup)
     ws.replaceSlot(i, def, clamp(e.a | 0, 0, 999), clamp(e.r | 0, 0, 9999));
     this.audio.mech('draw'); this.audio.mech('magin'); this.app.hud.setWeapon(ws);
     this.app.hud.toast(`拾取 ${def.name}（彈藥 ${e.a | 0}/${e.r | 0}）`);
@@ -931,9 +956,10 @@ class Match {
   pickup(d) {
     const ws = this.weapons, i = ws.slotIndex(d.def.slot), p = this.player;
     if (i < 0) return;
+    // v73a a gun whose model is still to come is fetched first, then taken (it used to vanish: gone from the floor, and the swap failed)
+    if (!gunModelReady(d.def)) { if (!d.coming) { d.coming = true; ensureGunModels([d.def]).then(() => { d.coming = false; if (p.alive && this.drops.includes(d) && gunModelReady(d.def)) this.pickup(d); }); } return; }
     const old = ws.weapons[i], def = d.def, ammo = d.ammo, reserve = d.reserve;
-    this.removeDrop(d);
-    ws.replaceSlot(i, def, ammo, reserve);
+    ws.replaceSlot(i, def, ammo, reserve); this.removeDrop(d);
     const eye = p.eyePos(new THREE.Vector3()), fw = this.camera.getWorldDirection(new THREE.Vector3());
     if (Match.isGun(old.def)) this.dropWeapon(old.def, old.ammo, old.reserveAmmo, eye.clone().addScaledVector(fw, 0.6).setY(eye.y - 0.35), fw.clone().multiplyScalar(3.2).setY(1.4)); // old gun is thrown down in front
     this.audio.mech('draw'); this.audio.mech('magin');
@@ -1221,7 +1247,8 @@ class Match {
   // main cost on integrated GPUs). Distance is scaled by the scope zoom so an enemy seen through a scope keeps full detail.
   soldierLOD() {
     const cam = this.camera, ws = this.weapons, zoom = Math.tan(cam.fov * 0.00872665) / Math.tan((ws.baseFov || cam.fov) * 0.00872665);
-    for (const b of this.bots) {
+    for (const b of this.combatants) { // (v73a friends too: online, a guest's match has no bots, and he drew everybody in full at any distance)
+      if (!b.model) continue;
       const s = b.model, far = s.body.geometry === s.lod[1], d = s.root.position.distanceTo(cam.position) * zoom;
       if (far ? d < 13 : d > 16) s.body.geometry = s.lod[far ? 0 : 1];
     }

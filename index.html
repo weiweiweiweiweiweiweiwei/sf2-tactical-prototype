@@ -23,6 +23,9 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 
 /* =================== HUD =================== */
 #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#hud.warm,#scoreboard.warm,#death.warm,#killcam.warm{z-index:21;opacity:.004;pointer-events:none} /* v73a HUD.warm: painted over the loading screen, seen by nobody */
+#hud.warm #emb .ttl,#hud.warm #emb .gh,#hud.warm #emb .ei,#hud.warm #emb .ei svg{animation-duration:.6s!important} /* (long enough to be painted: a busy browser skips a 0.1 s one) */
+#hud.warm #emb .ei{position:relative}#hud.warm #emb .ei svg{position:absolute;inset:0}
 #hud .z{zoom:var(--ui,1)}
 #crosshair{position:absolute;left:50%;top:50%;width:0;height:0;--gap:6px;--len:8px;--th:2px}
 #crosshair .ch{position:absolute;background:var(--ch);box-shadow:0 0 0 1px rgba(0,0,0,.55)}
@@ -126,7 +129,7 @@ canvas#game{display:block;position:fixed;inset:0;width:100vw;height:100vh}
 #emb .gh{position:absolute;left:0;top:0;opacity:0;pointer-events:none}
 #emb.slam .ttl{animation:embSlam .2s cubic-bezier(.2,.7,.3,1) both}
 #emb.slam .gh{animation:embGhost .2s ease-out both}
-@keyframes embSlam{0%{transform:scale(3.1) translateX(14%);opacity:.35;filter:blur(1px)}100%{transform:none;opacity:1;filter:none}}
+@keyframes embSlam{0%{transform:scale(3.1) translateX(14%);opacity:.35}100%{transform:none;opacity:1}} /* (v73a no blur on the way in: every width of a shrinking blur is a shader of its own for the browser to build — up to 0.5 s standing still for 0.2 s of a 1 px softness) */
 @keyframes embGhost{0%{transform:scale(3.1) translateX(40%);opacity:.45}100%{transform:scale(1) translateX(0);opacity:0}}
 #emb.flash .ei svg{animation:embFlash .1s steps(1) both}
 @keyframes embFlash{0%{filter:brightness(0) invert(1)}100%{filter:none}}
@@ -8933,6 +8936,7 @@ var Terrain = class {
 };
 var TERRAIN_G = { x: 0, z: 0 };
 var TRI_P = new THREE.Vector3();
+var SEG_D = new THREE.Vector3();
 var FLOOR_NY = 1 / Math.hypot(1, MAX_SLOPE);
 var FLOOR_SKIN = 0.5;
 var TRI_SLIDE = [[0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05], [0.035, 0.035], [-0.035, 0.035], [0.035, -0.035], [-0.035, -0.035]];
@@ -8997,26 +9001,35 @@ var TriSoup = class {
     this.lastTri = -1;
     this.material = material;
     this.collider = { kind: "tri", material, surface: material, blocksMove: true, blocksShot: true, penetrable: false };
-    const C = 2, counts = /* @__PURE__ */ new Map();
+    const C = 2;
+    let gx0 = Infinity, gz0 = Infinity, gx1 = -Infinity, gz1 = -Infinity;
+    for (let o = 0; o < m * 6; o += 6) {
+      gx0 = Math.min(gx0, bb[o]);
+      gz0 = Math.min(gz0, bb[o + 2]);
+      gx1 = Math.max(gx1, bb[o + 3]);
+      gz1 = Math.max(gz1, bb[o + 5]);
+    }
+    this.C = C;
+    this.gx = Math.floor(gx0 / C) || 0;
+    this.gz = Math.floor(gz0 / C) || 0;
+    this.gw = m ? Math.floor(gx1 / C) - this.gx + 1 : 0;
+    this.gh = m ? Math.floor(gz1 / C) - this.gz + 1 : 0;
+    const { gx, gz, gw, gh } = this, cs = this.cs = new Uint32Array(gw * gh + 1);
     const each = /* @__PURE__ */ __name((t, fn) => {
       const o = t * 6;
-      for (let ix = Math.floor(this.bb[o] / C); ix <= Math.floor(this.bb[o + 3] / C); ix++) for (let iz = Math.floor(this.bb[o + 2] / C); iz <= Math.floor(this.bb[o + 5] / C); iz++) fn((ix + 4096) * 8192 + (iz + 4096));
+      for (let ix = Math.floor(bb[o] / C) - gx, x1 = Math.floor(bb[o + 3] / C) - gx; ix <= x1; ix++) for (let iz = Math.floor(bb[o + 2] / C) - gz, z1 = Math.floor(bb[o + 5] / C) - gz; iz <= z1; iz++) fn(ix * gh + iz);
     }, "each");
-    for (let t = 0; t < m; t++) each(t, (k) => counts.set(k, (counts.get(k) || 0) + 1));
-    this.cells = /* @__PURE__ */ new Map();
-    let total = 0;
-    for (const [k, c] of counts) {
-      this.cells.set(k, [total, 0]);
-      total += c;
-    }
-    this.refs = new Int32Array(total);
-    for (let t = 0; t < m; t++) each(t, (k) => {
-      const e = this.cells.get(k);
-      this.refs[e[0] + e[1]++] = t;
+    for (let t = 0; t < m; t++) each(t, (c) => {
+      cs[c + 1]++;
     });
-    this.C = C;
+    for (let c = 0; c < gw * gh; c++) cs[c + 1] += cs[c];
+    const at = cs.slice(0, gw * gh), refs = this.refs = new Int32Array(cs[gw * gh]);
+    for (let t = 0; t < m; t++) each(t, (c) => {
+      refs[at[c]++] = t;
+    });
     this.mark = new Uint32Array(m);
     this.stamp = 0;
+    this.rayT = 0;
   }
   matOf(t) {
     const k = this.penOf(t);
@@ -9039,28 +9052,38 @@ var TriSoup = class {
   }
   // every triangle whose cell overlaps the xz rectangle, once
   each(minX, minZ, maxX, maxZ, fn) {
-    const C = this.C, s = ++this.stamp, mk = this.mark;
-    for (let ix = Math.floor(minX / C); ix <= Math.floor(maxX / C); ix++) for (let iz = Math.floor(minZ / C); iz <= Math.floor(maxZ / C); iz++) {
-      const e = this.cells.get((ix + 4096) * 8192 + (iz + 4096));
-      if (!e) continue;
-      for (let j = e[0], end = e[0] + e[1]; j < end; j++) {
-        const t = this.refs[j];
-        if (mk[t] === s) continue;
-        mk[t] = s;
+    const { C, gx, gz, gw, gh, cs, refs, mark } = this, s = ++this.stamp;
+    const x0 = Math.max(0, Math.floor(minX / C) - gx), x1 = Math.min(gw - 1, Math.floor(maxX / C) - gx), z0 = Math.max(0, Math.floor(minZ / C) - gz), z1 = Math.min(gh - 1, Math.floor(maxZ / C) - gz);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+        const t = refs[j];
+        if (mark[t] === s) continue;
+        mark[t] = s;
         if (fn(t) === true) return true;
       }
     }
     return false;
   }
-  // does a body's box (feet at y, height h, half width r) touch a blocking triangle?
+  // does a body's box (feet at y, height h, half width r) touch a blocking triangle? (v73a blocks and groundAt walk the cells themselves:
+  // they are most of a bot's step and of a path's smoothing, and a callback per triangle cost more than the test)
   blocks(x, y, z, r, h) {
     r -= 5e-3;
-    const x0 = x - r, x1 = x + r, z0 = z - r, z1 = z + r, y0 = y + 0.01, y1 = y + h, bb = this.bb;
-    return this.each(x0, z0, x1, z1, (t) => {
-      const o = t * 6, lo = this.cls[t] === 0 ? y0 + FLOOR_SKIN : y0;
-      if (lo >= y1 || bb[o] > x1 || bb[o + 3] < x0 || bb[o + 2] > z1 || bb[o + 5] < z0 || bb[o + 1] > y1 || bb[o + 4] < lo) return false;
-      return triBox(this.v, t * 9, this.nrm, t * 3, (x0 + x1) / 2, (lo + y1) / 2, (z0 + z1) / 2, r, (y1 - lo) / 2, r);
-    });
+    const x0 = x - r, x1 = x + r, z0 = z - r, z1 = z + r, y0 = y + 0.01, y1 = y + h, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, cls, v, nrm } = this, s = ++this.stamp;
+    const ix0 = Math.max(0, Math.floor(x0 / C) - gx), ix1 = Math.min(gw - 1, Math.floor(x1 / C) - gx), iz0 = Math.max(0, Math.floor(z0 / C) - gz), iz1 = Math.min(gh - 1, Math.floor(z1 / C) - gz);
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+        const t = refs[j], o = t * 6;
+        if (bb[o + 1] > y1 || bb[o] > x1 || bb[o + 3] < x0 || bb[o + 2] > z1 || bb[o + 5] < z0) continue;
+        const lo = cls[t] === 0 ? y0 + FLOOR_SKIN : y0;
+        if (lo >= y1 || bb[o + 4] < lo || mark[t] === s) continue;
+        mark[t] = s;
+        if (triBox(v, t * 9, nrm, t * 3, cx, (lo + y1) / 2, cz, r, (y1 - lo) / 2, r)) return true;
+      }
+    }
+    return false;
   }
   // how deep a body's box sits in the triangles it overlaps (sum over them of how far it reaches past each plane): a wedged body
   // may only move so this shrinks — out of the wall, never on through it
@@ -9081,68 +9104,67 @@ var TriSoup = class {
   }
   // highest floor at or below y + up (and above y − down) under the footprint: five points at 0.7 r, or (full) nine at r; null if none
   groundAt(x, y, z, r, down, up = 0.02, full = false) {
-    if (!r) return this.floorAt(x, y, z, down, up);
+    const q = full ? r : r * 0.7, top = y + up, bot = y - down, n = r ? full ? 9 : 5 : 1;
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, cls, v } = this, s = ++this.stamp;
+    const ix0 = Math.max(0, Math.floor((x - q) / C) - gx), ix1 = Math.min(gw - 1, Math.floor((x + q) / C) - gx), iz0 = Math.max(0, Math.floor((z - q) / C) - gz), iz1 = Math.min(gh - 1, Math.floor((z + q) / C) - gz);
     let best = -Infinity, bt = -1;
-    const q = full ? r : r * 0.7, pts = [[x, z], [x - q, z - q], [x + q, z - q], [x - q, z + q], [x + q, z + q]], v = this.v, bb = this.bb, top = y + up, bot = y - down;
-    if (full) pts.push([x - q, z], [x + q, z], [x, z - q], [x, z + q]);
-    this.each(x - q, z - q, x + q, z + q, (t) => {
-      if (this.cls[t] !== 0) return false;
-      const o = t * 6;
-      if (bb[o + 1] > top || bb[o + 4] < bot) return false;
-      const i = t * 9;
-      for (const [px, pz] of pts) {
-        if (px < bb[o] || px > bb[o + 3] || pz < bb[o + 2] || pz > bb[o + 5]) continue;
-        const hy = triHeight(v, i, px, pz);
-        if (hy !== null && hy <= top && hy >= bot && hy > best) {
-          best = hy;
-          bt = t;
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const c = ix * gh + iz;
+      for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+        const t = refs[j];
+        if (cls[t] !== 0) continue;
+        const o = t * 6;
+        if (bb[o + 1] > top || bb[o + 4] < bot || bb[o + 4] < best - 0.01 || mark[t] === s) continue;
+        mark[t] = s;
+        for (let k = 0; k < n; k++) {
+          const px = x + FOOT_X[k] * q, pz = z + FOOT_Z[k] * q;
+          if (px < bb[o] || px > bb[o + 3] || pz < bb[o + 2] || pz > bb[o + 5]) continue;
+          const hy = triHeight(v, t * 9, px, pz);
+          if (hy !== null && hy <= top && hy >= bot && hy > best) {
+            best = hy;
+            bt = t;
+          }
         }
       }
-      return false;
-    });
-    this.lastTri = bt;
-    return best === -Infinity ? null : best;
-  }
-  // v68g groundAt for a single point (r = 0: casings, corpses, dropped guns — thousands of calls a step while shooting), no allocation
-  floorAt(x, y, z, down, up = 0.02) {
-    let best = -Infinity, bt = -1;
-    const v = this.v, bb = this.bb, top = y + up, bot = y - down, cls = this.cls;
-    this.each(x, z, x, z, (t) => {
-      if (cls[t] !== 0) return false;
-      const o = t * 6;
-      if (bb[o + 1] > top || bb[o + 4] < bot || x < bb[o] || x > bb[o + 3] || z < bb[o + 2] || z > bb[o + 5]) return false;
-      const hy = triHeight(v, t * 9, x, z);
-      if (hy !== null && hy <= top && hy >= bot && hy > best) {
-        best = hy;
-        bt = t;
-      }
-      return false;
-    });
+    }
     this.lastTri = bt;
     return best === -Infinity ? null : best;
   }
   // first triangle along a ray (2D DDA over the grid) → { t, n: [nx, ny, nz] } or null
   raycast(o, d, maxDist, accept = null) {
-    const C = this.C, ax = Math.abs(d.x), az = Math.abs(d.z), v = this.v;
-    let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1;
+    const hit = this._ray(o, d, maxDist, accept, false);
+    return hit < 0 ? null : { t: this.rayT, n: [this.nrm[hit * 3], this.nrm[hit * 3 + 1], this.nrm[hit * 3 + 2]], tri: hit };
+  }
+  // v73a is anything in the way? (line of sight: the first triangle found settles it, no need for the nearest)
+  rayAny(o, d, maxDist) {
+    return this._ray(o, d, maxDist, null, true) >= 0;
+  }
+  // the triangle hit (its distance in rayT) or −1. v73a a triangle that is wholly above or below the stretch of the ray inside a cell cannot be
+  // hit there: it is passed over (not marked — a big one can still be hit in the next cell)
+  _ray(o, d, maxDist, accept, any) {
+    const { C, gx, gz, gw, gh, cs, refs, mark, bb, v } = this, ax = Math.abs(d.x), az = Math.abs(d.z), dy = d.y, s = ++this.stamp;
+    let ix = Math.floor(o.x / C), iz = Math.floor(o.z / C), best = maxDist, hit = -1, t0 = 0;
     const sx = d.x > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1, tdx = ax > 1e-9 ? C / ax : Infinity, tdz = az > 1e-9 ? C / az : Infinity;
     let tmx = ax > 1e-9 ? (sx > 0 ? (ix + 1) * C - o.x : o.x - ix * C) / ax : Infinity, tmz = az > 1e-9 ? (sz > 0 ? (iz + 1) * C - o.z : o.z - iz * C) / az : Infinity;
-    const s = ++this.stamp, mk = this.mark;
     for (let guard = 0; guard < 4096; guard++) {
-      const e = this.cells.get((ix + 4096) * 8192 + (iz + 4096));
-      if (e) for (let j = e[0], end = e[0] + e[1]; j < end; j++) {
-        const t = this.refs[j];
-        if (mk[t] === s) continue;
-        mk[t] = s;
-        const h = rayTri(v, t * 9, o, d, best);
-        if (h >= 0 && h < best && (!accept || accept(t))) {
-          best = h;
-          hit = t;
+      const cx = ix - gx, cz = iz - gz, tExit = Math.min(tmx, tmz);
+      if (cx >= 0 && cx < gw && cz >= 0 && cz < gh) {
+        const c = cx * gh + cz, ya = o.y + dy * (t0 - 0.05), yb = o.y + dy * Math.min(tExit + 0.05, best), lo = Math.min(ya, yb) - 0.01, hi = Math.max(ya, yb) + 0.01;
+        for (let j = cs[c], end = cs[c + 1]; j < end; j++) {
+          const t = refs[j], b = t * 6;
+          if (bb[b + 1] > hi || bb[b + 4] < lo || mark[t] === s) continue;
+          mark[t] = s;
+          const h = rayTri(v, t * 9, o, d, best);
+          if (h >= 0 && h < best && (!accept || accept(t))) {
+            best = h;
+            hit = t;
+            if (any) return t;
+          }
         }
       }
-      const tExit = Math.min(tmx, tmz);
       if (hit >= 0 && best <= tExit) break;
       if (tExit >= maxDist) break;
+      t0 = tExit;
       if (tmx < tmz) {
         tmx += tdx;
         ix += sx;
@@ -9151,9 +9173,12 @@ var TriSoup = class {
         iz += sz;
       }
     }
-    return hit < 0 ? null : { t: best, n: [this.nrm[hit * 3], this.nrm[hit * 3 + 1], this.nrm[hit * 3 + 2]], tri: hit };
+    this.rayT = best;
+    return hit;
   }
 };
+var FOOT_X = [0, -1, 1, -1, 1, -1, 1, 0, 0];
+var FOOT_Z = [0, -1, -1, 1, 1, 0, 0, -1, 1];
 function triHeight(v, i, x, z) {
   const ax = v[i], ay = v[i + 1], az = v[i + 2], bx = v[i + 3], by = v[i + 4], bz = v[i + 5], cx = v[i + 6], cy = v[i + 7], cz = v[i + 8];
   const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
@@ -9177,17 +9202,35 @@ function rayTri(v, i, o, d, maxT) {
 __name(rayTri, "rayTri");
 function triBox(v, i, nrm, ni, cx, cy, cz, ex, ey, ez) {
   const v0x = v[i] - cx, v0y = v[i + 1] - cy, v0z = v[i + 2] - cz, v1x = v[i + 3] - cx, v1y = v[i + 4] - cy, v1z = v[i + 5] - cz, v2x = v[i + 6] - cx, v2y = v[i + 7] - cy, v2z = v[i + 8] - cz;
-  const f = [[v1x - v0x, v1y - v0y, v1z - v0z], [v2x - v1x, v2y - v1y, v2z - v1z], [v0x - v2x, v0y - v2y, v0z - v2z]];
-  for (const [fx, fy, fz] of f) {
-    for (const [axx, axy, axz] of [[0, -fz, fy], [fz, 0, -fx], [-fy, fx, 0]]) {
-      const p0 = v0x * axx + v0y * axy + v0z * axz, p1 = v1x * axx + v1y * axy + v1z * axz, p2 = v2x * axx + v2y * axy + v2z * axz;
-      const r2 = ex * Math.abs(axx) + ey * Math.abs(axy) + ez * Math.abs(axz);
-      if (Math.min(p0, p1, p2) > r2 || Math.max(p0, p1, p2) < -r2) return false;
+  if (Math.min(v0x, v1x, v2x) > ex || Math.max(v0x, v1x, v2x) < -ex || Math.min(v0y, v1y, v2y) > ey || Math.max(v0y, v1y, v2y) < -ey || Math.min(v0z, v1z, v2z) > ez || Math.max(v0z, v1z, v2z) < -ez) return false;
+  const nx = nrm[ni], ny = nrm[ni + 1], nz = nrm[ni + 2];
+  if (Math.abs(nx * v0x + ny * v0y + nz * v0z) > ex * Math.abs(nx) + ey * Math.abs(ny) + ez * Math.abs(nz)) return false;
+  let fx = v1x - v0x, fy = v1y - v0y, fz = v1z - v0z;
+  for (let k = 0; k < 3; k++) {
+    const gx = Math.abs(fx), gy = Math.abs(fy), gz = Math.abs(fz);
+    let a = v0z * fy - v0y * fz, b = v1z * fy - v1y * fz, c = v2z * fy - v2y * fz, r = ey * gz + ez * gy;
+    if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    a = v0x * fz - v0z * fx;
+    b = v1x * fz - v1z * fx;
+    c = v2x * fz - v2z * fx;
+    r = ex * gz + ez * gx;
+    if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    a = v0y * fx - v0x * fy;
+    b = v1y * fx - v1x * fy;
+    c = v2y * fx - v2x * fy;
+    r = ex * gy + ey * gx;
+    if (Math.min(a, b, c) > r || Math.max(a, b, c) < -r) return false;
+    if (k === 0) {
+      fx = v2x - v1x;
+      fy = v2y - v1y;
+      fz = v2z - v1z;
+    } else {
+      fx = v0x - v2x;
+      fy = v0y - v2y;
+      fz = v0z - v2z;
     }
   }
-  if (Math.min(v0x, v1x, v2x) > ex || Math.max(v0x, v1x, v2x) < -ex || Math.min(v0y, v1y, v2y) > ey || Math.max(v0y, v1y, v2y) < -ey || Math.min(v0z, v1z, v2z) > ez || Math.max(v0z, v1z, v2z) < -ez) return false;
-  const nx = nrm[ni], ny = nrm[ni + 1], nz = nrm[ni + 2], dd = nx * v0x + ny * v0y + nz * v0z, r = ex * Math.abs(nx) + ey * Math.abs(ny) + ez * Math.abs(nz);
-  return Math.abs(dd) <= r;
+  return true;
 }
 __name(triBox, "triBox");
 var CollisionWorld = class _CollisionWorld {
@@ -9543,13 +9586,13 @@ var CollisionWorld = class _CollisionWorld {
     if (n.dot(d) > 0) n.negate();
     return { t: h.t, point: o.clone().addScaledVector(d, h.t), normal: n, collider: this.tris.collider, material: this.tris.matOf(h.tri), pen: this.tris.penOf(h.tri), tri: h.tri, penetrable: false };
   }
-  raycast(o, d, maxDist, ignorePenetrable = false) {
+  raycast(o, d, maxDist, ignorePenetrable = false, tris = true) {
     let best = null, bestT = maxDist, terrT = -1, triH = null;
     if (this.terrain) {
       terrT = this.terrain.raycast(o, d, maxDist);
       if (terrT >= 0) bestT = terrT;
     }
-    if (this.tris) {
+    if (tris && this.tris) {
       triH = this.tris.raycast(o, d, bestT);
       if (triH) {
         bestT = triH.t;
@@ -9587,10 +9630,14 @@ var CollisionWorld = class _CollisionWorld {
     return terrT >= 0 ? this._terrainHit(o, d, terrT) : null;
   }
   segmentClear(a, b, ignorePenetrable = false) {
-    const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+    const d = SEG_D.subVectors(b, a), len = d.length();
     if (len < 1e-4) return true;
     d.divideScalar(len);
-    return this.raycast(a, d, len - 0.02, ignorePenetrable) === null;
+    if (this.tris) {
+      if (this.tris.rayAny(a, d, len - 0.02)) return false;
+      if (!this.boxes.length && !this.ramps.length && !this.terrain) return true;
+    }
+    return this.raycast(a, d, len - 0.02, ignorePenetrable, false) === null;
   }
 };
 var CharacterMotor = class {
@@ -17376,17 +17423,26 @@ var ApexBatched = class extends THREE.BatchedMesh {
   constructor(...a) {
     super(...a);
     this.recs = [];
+    this.sph = new Float32Array(a[0] * 4);
     this.frustumCulled = false;
     this.perObjectFrustumCulled = false;
     this.sortObjects = false;
   }
   onBeforeRender(r, scene, cam, geo, mat, grp) {
     _apFr.setFromProjectionMatrix(_apPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), r.coordinateSystem);
+    const S = this.sph, P = _apFr.planes;
     for (const q of this.recs) {
       const v = q.dv && _apFr.intersectsSphere(q.sphere);
-      if (v !== q.on) {
-        q.on = v;
-        for (const id of q.ids) this.setVisibleAt(id, v);
+      if (!v && !q.on) continue;
+      q.on = v;
+      for (const id of q.ids) {
+        let on = v;
+        const k = id * 4, x = S[k], y = S[k + 1], z = S[k + 2], w = -S[k + 3];
+        for (let i = 0; on && i < 6; i++) {
+          const n = P[i].normal;
+          on = n.x * x + n.y * y + n.z * z + P[i].constant >= w;
+        }
+        this.setVisibleAt(id, on);
       }
     }
     super.onBeforeRender(r, scene, cam, geo, mat, grp);
@@ -17701,6 +17757,7 @@ function apexTriMap(def) {
             bm.setColorAt(id, c.setScalar(lk(bt.light[i])));
             q.ids.push(id);
             q.sphere.union(sph.copy(gs).applyMatrix4(M));
+            bm.sph.set([sph.center.x, sph.center.y, sph.center.z, sph.radius + 0.01], id * 4);
           });
           bm.recs.push(q);
           recs.push(q);
@@ -19167,74 +19224,104 @@ var NavGraph = class _NavGraph {
     }
     return best;
   }
+  // v73a the links as flat arrays (a search walks up to ~70 000 of them), and the arrays every search uses, stamped with its number
+  _flat() {
+    const N = this.nodes.length, es = new Uint32Array(N + 1), et = [], ec = [];
+    this.nodes.forEach((n, i) => {
+      for (const e of n.edges) {
+        et.push(e.to);
+        ec.push(e.cost);
+      }
+      es[i + 1] = et.length;
+    });
+    return this._F = { N, es, et: Uint32Array.from(et), ec: Float64Array.from(ec), gs: new Float32Array(N), came: new Int32Array(N), seen: new Uint32Array(N), done: new Uint32Array(N), nz: new Float64Array(N), hd: new Float64Array(N), zn: new Array(N).fill(null), run: 0, hf: new Float64Array(4096), hi: new Int32Array(4096) };
+  }
   // seed ≠ 0 → per-bot deterministic cost noise (1.0–1.8× per node), so different bots prefer different routes.
   // v68p avoid: [{ x, z, r2, k }] — a node within √r2 of a zone costs ×k (a team's recent death spots, a known camper)
-  findPath(from, to, seed = 0, avoid = null) {
+  // v73a the same search and the same answer without garbage: a node's noise, zones and distance to the goal are worked out once (they were
+  // for every link into it), the open list is a heap in two arrays (it was one array per entry) — Skull Town 5–8 ms → about 1
+  // lazy: only its first waypoints are pulled straight, the rest by more()
+  findPath(from, to, seed = 0, avoid = null, lazy = false) {
     const s = this.nearest(from), g = this.nearest(to);
-    const noise = seed ? (id) => {
-      const x = Math.sin(id * 12.9898 + seed * 78.233) * 43758.5453;
-      return 1 + 0.8 * (x - Math.floor(x));
-    } : null;
     if (!s || !g) return [];
-    const N = this.nodes.length;
-    if (!this._gs || this._gs.length !== N) {
-      this._gs = new Float32Array(N);
-      this._came = new Int32Array(N);
-      this._seen = new Uint32Array(N);
-      this._done = new Uint32Array(N);
-      this._run = 0;
-    }
-    const gs = this._gs, came = this._came, seen = this._seen, done = this._done, run = ++this._run;
-    const heap = [];
+    const F = this._F && this._F.N === this.nodes.length ? this._F : this._flat(), { es, et, ec, gs, came, seen, done, nz, hd, zn } = F, nodes = this.nodes, run = ++F.run;
+    let { hf, hi } = F, hn = 0;
     const push = /* @__PURE__ */ __name((f, id) => {
-      heap.push([f, id]);
-      let i = heap.length - 1;
+      if (hn === hf.length) {
+        const a = new Float64Array(hn * 2), b = new Int32Array(hn * 2);
+        a.set(hf);
+        b.set(hi);
+        F.hf = hf = a;
+        F.hi = hi = b;
+      }
+      let i = hn++;
       while (i > 0) {
         const p = i - 1 >> 1;
-        if (heap[p][0] <= heap[i][0]) break;
-        [heap[p], heap[i]] = [heap[i], heap[p]];
+        if (hf[p] <= f) break;
+        hf[i] = hf[p];
+        hi[i] = hi[p];
         i = p;
       }
+      hf[i] = f;
+      hi[i] = id;
     }, "push");
-    const pop = /* @__PURE__ */ __name(() => {
-      const top = heap[0], last = heap.pop();
-      if (heap.length) {
-        heap[0] = last;
-        let i = 0;
-        for (; ; ) {
-          const l = i * 2 + 1, r = l + 1;
-          let m = i;
-          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
-          if (m === i) break;
-          [heap[m], heap[i]] = [heap[i], heap[m]];
-          i = m;
-        }
-      }
-      return top;
-    }, "pop");
     gs[s.id] = 0;
     came[s.id] = -1;
     seen[s.id] = run;
     push(s.p.distanceTo(g.p), s.id);
-    while (heap.length) {
-      const [, cur] = pop();
+    while (hn) {
+      const cur = hi[0], lf = hf[--hn], li = hi[hn];
+      if (hn) {
+        let i = 0;
+        for (; ; ) {
+          const l = i * 2 + 1, r = l + 1;
+          let m = i, mf = lf;
+          if (l < hn && hf[l] < mf) {
+            m = l;
+            mf = hf[l];
+          }
+          if (r < hn && hf[r] < mf) {
+            m = r;
+            mf = hf[r];
+          }
+          if (m === i) break;
+          hf[i] = mf;
+          hi[i] = hi[m];
+          i = m;
+        }
+        hf[i] = lf;
+        hi[i] = li;
+      }
       if (done[cur] === run) continue;
       if (cur === g.id) break;
       done[cur] = run;
-      for (const e of this.nodes[cur].edges) {
-        if (done[e.to] === run || !this.nodes[e.to].ok) continue;
-        let ec = noise ? e.cost * noise(e.to) : e.cost;
-        if (avoid) {
-          const q = this.nodes[e.to].p;
-          for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) ec *= z.k;
+      const gc = gs[cur];
+      for (let k = es[cur], end = es[cur + 1]; k < end; k++) {
+        const e = et[k];
+        if (done[e] === run) continue;
+        const fresh = seen[e] !== run;
+        if (fresh) {
+          const n = nodes[e];
+          if (!n.ok) continue;
+          const q = n.p;
+          hd[e] = q.distanceTo(g.p);
+          zn[e] = null;
+          if (seed) {
+            const x = Math.sin(e * 12.9898 + seed * 78.233) * 43758.5453;
+            nz[e] = 1 + 0.8 * (x - Math.floor(x));
+          }
+          if (avoid) {
+            for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) (zn[e] || (zn[e] = [])).push(z.k);
+          }
         }
-        const ng = gs[cur] + ec;
-        if (seen[e.to] !== run || ng < gs[e.to]) {
-          seen[e.to] = run;
-          gs[e.to] = ng;
-          came[e.to] = cur;
-          push(ng + this.nodes[e.to].p.distanceTo(g.p), e.to);
+        let c = seed ? ec[k] * nz[e] : ec[k];
+        if (zn[e]) for (const w of zn[e]) c *= w;
+        const ng = gc + c;
+        if (fresh || ng < gs[e]) {
+          seen[e] = run;
+          gs[e] = ng;
+          came[e] = cur;
+          push(ng + hd[e], e);
         }
       }
     }
@@ -19242,13 +19329,23 @@ var NavGraph = class _NavGraph {
     const path = [];
     for (let c = g.id; c !== -1; c = came[c]) path.push(this.nodes[c].p);
     path.reverse();
-    return this._smooth(path);
+    return this.more(this._smooth(path), lazy ? 3 : Infinity);
   }
+  // string-pulling: from each waypoint on to the furthest of the next 8 nodes that can be walked to in a straight line. v73a more(out, n): only
+  // until the path has n waypoints — a bot asks for the next ones as he walks (BotAI._follow). Each one is up to 7 walks of up to 20 m over
+  // the collision; all at once they were most of a 10–24 ms stop on Skull Town, and a bot rarely walks a path to its end before the next one
   _smooth(path) {
     if (path.length < 3) return path.slice();
     const out = [path[0]];
-    let i = 0;
-    while (i < path.length - 1) {
+    out.raw = path;
+    out.at = 0;
+    return out;
+  }
+  more(out, n = Infinity) {
+    const path = out.raw;
+    if (!path) return out;
+    while (out.length < n && out.at < path.length - 1) {
+      const i = out.at;
       let j = Math.min(path.length - 1, i + 8);
       for (; j > i + 1; j--) {
         let terr = true;
@@ -19268,8 +19365,9 @@ var NavGraph = class _NavGraph {
         if (flat && this.segmentWalkable(path[i], path[j])) break;
       }
       out.push(path[j]);
-      i = j;
+      out.at = j;
     }
+    if (out.at >= path.length - 1) out.raw = null;
     return out;
   }
   // Nearest open node to a designer point (same level preferred, open surroundings preferred).
@@ -19814,6 +19912,7 @@ function loadGunModels() {
   });
 }
 __name(loadGunModels, "loadGunModels");
+var loadGunPics = /* @__PURE__ */ __name(() => (window.GUN_PICS ? Promise.resolve() : gunScript("assets/guns/pics.js")).then(() => window.GUN_PICS || {}), "loadGunPics");
 var gunGlbIds = /* @__PURE__ */ __name((def) => {
   const I = window.GUN_INDEX || [];
   return [def.sf2Rig && def.sf2Rig + "_sf2_rig", def.sf2Rig && def.sf2Rig + "_sf2_ovl", def.model, def.id, def.id + "_sf2_rig", def.model + "_sf2_rig", def.model && def.model.replace(/_sf2$/, "") + "_sf2_rig", def.optic && "apexopt_" + def.optic].filter((k, i, a) => k && a.indexOf(k) === i && I.includes(k));
@@ -23267,12 +23366,11 @@ var Arsenal = class {
   }
   // Weapon pickup: swap the gun in slot i (keeps the picked-up gun's remaining ammo).
   replaceSlot(i, def, ammo, reserve) {
-    const cur = i === this.index;
+    const cur = i === this.index, [w] = this._make([def]);
     if (cur) this.exitADS();
     const old = this.weapons[i];
     old.holster();
     old.vm.group.visible = false;
-    const [w] = this._make([def]);
     w.ammo = ammo;
     w.reserveAmmo = reserve;
     this.weapons[i] = w;
@@ -24820,7 +24918,7 @@ var BotAI = class {
     if (this.bot.motor.climbing && this.pathIdx < this.path.length) return;
     const hq = this.game.hq && this.game.hq[this.bot.team];
     this.goal = target.clone();
-    this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null);
+    this.path = this.game.nav.findPath(this.bot.motor.pos, target, noisy ? this.routeSeed : 0, hq ? hq.avoid() : null, true);
     if (this.path.length && this.path[0].distanceTo(this.bot.motor.pos) < 1.2) this.path.shift();
     this.pathIdx = 0;
     this.stuckT = 0;
@@ -25051,6 +25149,7 @@ var BotAI = class {
       const t = this.path[this.pathIdx], dx = t.x - m.pos.x, dz = t.z - m.pos.z, dy = t.y - m.pos.y;
       if (dx * dx + dz * dz < 0.3 && Math.abs(dy) < 1.6 && !(this.game.def.traversal && dy > 0.5)) {
         this.pathIdx++;
+        this.game.nav.more(this.path, this.pathIdx + 2);
         this._corner();
         continue;
       }
@@ -26445,6 +26544,45 @@ var HUD = class {
       this.showDeath(false);
       this.scoreboard(null);
     }
+  }
+  // v73a everything a fight can put on the screen, painted once under the loading screen (above it, at 1/255 opacity: Chrome paints nothing it
+  // would not show). The browser builds a GPU pipeline the first time it paints an effect — a medal's shadow and flash, the red edge, a
+  // blurred panel — and the game stood still meanwhile: on a player's first visit 0.26 s the first time he was hit and 0.28 s at his
+  // first kill (tools/_hudwarm.mjs). No sounds, and nothing left behind (startMatch resets the HUD next)
+  async warm() {
+    const $ = /* @__PURE__ */ __name((id) => document.getElementById(id), "$"), E = this.el, emb = $("emb"), up = [E.root, E.sb, E.death, $("killcam"), E.freeze], pause = /* @__PURE__ */ __name((ms) => new Promise((ok) => setTimeout(ok, ms)), "pause"), gun = Object.keys(WEAPON_ICONS)[0];
+    E.root.classList.remove("hidden");
+    for (const e of up) e.classList.add("warm", "on");
+    this.hitmarker("kill");
+    this.points("+0");
+    this.announce(" ", " ");
+    this.killNote(" ", "headshot");
+    this.killfeed("·", "alpha", gun ? { id: gun, name: "" } : "·", "·", "bravo", true, true, true);
+    $("embRow").innerHTML = emblemSVG("kill");
+    this.damage(60, 0.6);
+    this.dd[0].el.style.opacity = E.vig.style.opacity = E.lowhp.style.opacity = E.white.style.opacity = E.hint.style.opacity = "1";
+    for (const n of this.nis) n.style.opacity = "1";
+    E.reload.style.display = E.protect.style.display = "block";
+    this.setScope(true, 1, "bender");
+    this.toast(" ");
+    this.interact(" ");
+    emb.querySelector(".ei").innerHTML = Object.keys(EMBLEMS).map(emblemSVG).join("");
+    emb.querySelector(".t").textContent = emb.querySelector(".gh").textContent = "First Kill";
+    emb.querySelector(".ez").textContent = "擊殺";
+    for (const how of ["flash", "slam", "side"]) {
+      emb.classList.remove("show", "slam", "flash", "side");
+      void emb.offsetWidth;
+      emb.classList.add("show", how);
+      await pause(550);
+    }
+    emb.classList.remove("show", "slam", "flash", "side");
+    for (const e of up) e.classList.remove("warm", "on");
+    E.root.classList.add("hidden");
+    for (const e of [E.vig, E.lowhp, E.white, E.hint]) e.style.opacity = "0";
+    for (const n of this.nis) n.style.opacity = "0";
+    E.reload.style.display = E.protect.style.display = "none";
+    for (const e of [E.hm, E.points, E.ann, $("killNote")]) e.classList.remove("show");
+    this.reset();
   }
   reset() {
     this.el.kf.innerHTML = "";
@@ -28735,7 +28873,7 @@ var Match = class _Match {
       this.scene.add(wg);
       app.renderer.shadowMap.needsUpdate = true;
     }
-    app.post.render(0.016, true);
+    this._drawHidden(() => app.post.render(0.016, true));
     if (wg) this.scene.remove(wg);
     progress(1, "準備完成");
     this.running = true;
@@ -29535,6 +29673,28 @@ var Match = class _Match {
     for (const m of this.effects.warmMeshes()) add(m);
     return g;
   }
+  // v73a a frame with what waits hidden for its moment in it (scorch marks, bullet holes, the far soldiers' bodies, your other guns). A compiled
+  // program is finished by the driver only when something is first drawn with it: 0.35–0.45 s frozen on an Intel GPU at the first explosion or the
+  // first dropped gun, although all had been compiled at load (tools/_replay.mjs). Lights stay off: their number is in every shader. (Tried as well:
+  // the map outside the view, and one particle in the empty smoke and fire batches. No measurable difference, 3 runs each on NVIDIA and Intel)
+  _drawHidden(draw) {
+    const hid = [], lit = /* @__PURE__ */ __name((o) => {
+      let l = false;
+      o.traverse((c) => {
+        l = l || c.isLight;
+      });
+      return l;
+    }, "lit");
+    for (const sc of [this.scene, this.weapons.scene]) sc.traverse((o) => {
+      if (!o.visible && !lit(o)) hid.push(o);
+    });
+    for (const o of hid) o.visible = true;
+    try {
+      draw();
+    } finally {
+      for (const o of hid) o.visible = false;
+    }
+  }
   // v67l a gun whose model is not loaded yet (v65j: only your own loadouts are, at load) used to be fetched and parsed the
   // moment the first one dropped: 50–100 ms of this thread for the GLB, then its textures' upload — a frozen frame in the
   // middle of a fight, on the host for everyone. Now it waits for a moment a hitch costs nothing: outside the fight (the
@@ -29557,6 +29717,21 @@ var Match = class _Match {
       this._iconsDue = true;
     });
   }
+  // v73a the same under the loading screen, one after the other for as long as it lasts anyway (App.startMatch): since the lobby no longer loads
+  // every gun, these are the guns the bots carry
+  async loadGuns(ms) {
+    const Q = this._gunQ || [], end = performance.now() + ms;
+    if (this._gunBusy) return;
+    this._gunBusy = true;
+    while (Q.length && performance.now() < end) {
+      const def = Q.shift();
+      await ensureGunModels([def]).catch(() => {
+      });
+      this._warmGunTextures(def);
+    }
+    this._gunBusy = false;
+    this._iconsDue = true;
+  }
   // v68g …and its textures (and shaders) go to the GPU right away, still in the calm moment: three uploads a texture at its first draw, which was
   // the first time that gun dropped — mid-fight, 70–300 ms frozen at a kill (tools/out/_newprogs.mjs)
   _warmGunTextures(def) {
@@ -29572,7 +29747,17 @@ var Match = class _Match {
           }
         }
       });
-      this.app.post.compileAsync(m, this.camera, this.scene);
+      this.app.post.compileAsync(m, this.camera, this.scene).then(() => {
+        if (!this.running || this.app.match !== this || this.phase === "live" && this.player.alive) return;
+        const p = this.player.motor.pos;
+        m.position.set(p.x, p.y - 3, p.z);
+        m.traverse((o) => {
+          o.frustumCulled = false;
+        });
+        this.scene.add(m);
+        this.app.post.render(0, this.player.alive);
+        this.scene.remove(m);
+      });
     } catch (e) {
     }
   }
@@ -30002,6 +30187,13 @@ var Match = class _Match {
   clientGot(e) {
     const def = WEAPON_DEFS[NET_WEAPONS[e.w | 0]], ws = this.weapons, i = e.i | 0;
     if (!_Match.isGun(def) || !ws.weapons[i] || ws.weapons[i].def.slot !== def.slot) return;
+    if (!gunModelReady(def)) {
+      const life = this.player.life;
+      ensureGunModels([def]).then(() => {
+        if (this.player.alive && this.player.life === life && gunModelReady(def)) this.clientGot(e);
+      });
+      return;
+    }
     ws.replaceSlot(i, def, clamp(e.a | 0, 0, 999), clamp(e.r | 0, 0, 9999));
     this.audio.mech("draw");
     this.audio.mech("magin");
@@ -30043,9 +30235,19 @@ var Match = class _Match {
   pickup(d) {
     const ws = this.weapons, i = ws.slotIndex(d.def.slot), p = this.player;
     if (i < 0) return;
+    if (!gunModelReady(d.def)) {
+      if (!d.coming) {
+        d.coming = true;
+        ensureGunModels([d.def]).then(() => {
+          d.coming = false;
+          if (p.alive && this.drops.includes(d) && gunModelReady(d.def)) this.pickup(d);
+        });
+      }
+      return;
+    }
     const old = ws.weapons[i], def = d.def, ammo = d.ammo, reserve = d.reserve;
-    this.removeDrop(d);
     ws.replaceSlot(i, def, ammo, reserve);
+    this.removeDrop(d);
     const eye = p.eyePos(new THREE.Vector3()), fw = this.camera.getWorldDirection(new THREE.Vector3());
     if (_Match.isGun(old.def)) this.dropWeapon(old.def, old.ammo, old.reserveAmmo, eye.clone().addScaledVector(fw, 0.6).setY(eye.y - 0.35), fw.clone().multiplyScalar(3.2).setY(1.4));
     this.audio.mech("draw");
@@ -30460,7 +30662,8 @@ var Match = class _Match {
   // main cost on integrated GPUs). Distance is scaled by the scope zoom so an enemy seen through a scope keeps full detail.
   soldierLOD() {
     const cam = this.camera, ws = this.weapons, zoom = Math.tan(cam.fov * 872665e-8) / Math.tan((ws.baseFov || cam.fov) * 872665e-8);
-    for (const b of this.bots) {
+    for (const b of this.combatants) {
+      if (!b.model) continue;
       const s = b.model, far = s.body.geometry === s.lod[1], d = s.root.position.distanceTo(cam.position) * zoom;
       if (far ? d < 13 : d > 16) s.body.geometry = s.lod[far ? 0 : 1];
     }
@@ -32924,7 +33127,12 @@ var App = class {
       }
     }, 400);
     this.thumbStart = performance.now() + 1500;
-    this._queueThumbs([...PRIMARY_IDS, ...SECONDARY_IDS]);
+    loadGunPics().then((P) => {
+      this.thumbs = { ...P.cards, ...this.thumbs };
+      for (const id in P.icons || {}) WEAPON_ICONS[id] = WEAPON_ICONS[id] || P.icons[id];
+      this.hud.iconsReady();
+      this._queueThumbs([...PRIMARY_IDS, ...SECONDARY_IDS]);
+    });
     requestAnimationFrame((t) => this.loop(t));
     this.netBoot();
   }
@@ -34447,12 +34655,14 @@ var App = class {
     else this.attachHost();
     this.audio.setAcoustics(ACOUSTICS[def.acoustics] || ACOUSTICS.outdoor);
     this.audio.setAmbience(def.ambience);
+    this._loadoutPics();
+    m.loadGuns(1500);
     this.state = "shot";
     this.shotT = 0;
     ld.classList.add("shot");
     this.loadTarget = 1;
     this.loadLabel = "即將部署";
-    await sleep(1700);
+    await Promise.all([sleep(1700), this.hud.warm()]);
     if (this.state !== "shot") return;
     ld.classList.remove("on", "shot");
     this.hud.reset();
@@ -34982,11 +35192,18 @@ var App = class {
     this.hud.iconsReady();
     if (this.$("warehouse").classList.contains("on")) this.renderWarehouse();
   }
+  // the cards' pictures (3D renders; nothing to do once made). v73a startMatch makes them under the loading screen: at the first F1–F3 of a
+  // match the game stood still for 0.8–1 s if the lobby had not come round to these guns yet
+  _loadoutPics() {
+    const ids = [...activeLoadouts().flatMap((l) => [l.primary, l.secondary]), "he", "smoke", "flash"].filter((id) => !(this.thumbs && this.thumbs[id]));
+    if (!ids.length) return;
+    if (!this.whR) this._initPreview();
+    this._makeThumbs(ids);
+  }
   // v45 F1–F3: the three sets as cards in the middle of the screen (SF2), the picked one lit; fades out after ~2 s
   showLoadoutPicker(pick2, cur) {
     const el = this.$("loPick"), LO = activeLoadouts();
-    if (!this.whR) this._initPreview();
-    this._makeThumbs([...LO.flatMap((l) => [l.primary, l.secondary]), "he", "smoke", "flash"]);
+    this._loadoutPics();
     const img = /* @__PURE__ */ __name((id) => {
       const src = this.thumbs && this.thumbs[id] || WEAPON_ICONS[id] || "";
       return src ? `<img src="${src}" alt="">` : "";
