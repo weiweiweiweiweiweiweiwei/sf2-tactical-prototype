@@ -4,12 +4,15 @@
 //   eye      a friend's shots start on the host where they start on his own screen (standing, crouching, getting up, on stairs), and what he
 //            has on the crosshair is what he hits: heads at 14 m, on an Apex map and on another one
 //   stay     Ctrl+W, the browser asks, he stays: still in the match. Not a word from him for 10 s: the host takes him out, he is back in by himself, same
-//            team, everybody's score kept on every screen, the guns on the ground too; F2 pressed meanwhile. Really leaving: the host sees him go at once
-//   back     the same in rounds: out of it over a change of rounds (no countdown and no banner stays up), and dead (dead he stays, until the next round)
+//            team, everybody's score kept on every screen, the guns on the ground too; F2 pressed meanwhile; what he sent while the network was gone arrives
+//            after he is back. Really leaving: the host sees him go at once
+//   back     the same in rounds: out of it over a change of rounds (no countdown and no banner stays up), and dead (dead he stays, until the next round; at
+//            once if nobody is left to end this one)
 //   room     between two browsers of their own over a real room (server/ on this computer, WebRTC): his page stopped for 13 s; stopped while the match ends
-//            without him (back in the room); a host who does not answer; a match that ends and another that starts while his map loads; closed
-//   late     A is still loading when B comes in: A sees B (and not the bot B replaced), the guns on the ground, everybody's score
-//   killcam  the host watches his own death again while a friend comes back: the friend is visible after it
+//            without him (back in the room); a host who does not answer; a match that ends and another that starts while his map loads; left by the menu
+//            while he comes in again, then F5 (his guns, the play statistics); closed
+//   late     A is still loading when B comes in: A sees B (and not the bot B replaced), the guns on the ground, everybody's score; A shot meanwhile
+//   killcam  the host watches his own death again while a friend comes back: the friend is visible after it; killed by one who has just come back
 //   relic    the relic's carrier leaves, or a friend takes the place of the bot that carries it: it lies there for all, nobody's game stops
 //   round    the last one alive on a team leaves: the round ends; also when nobody is left on that team, but somebody lies dead on the other
 //   node tools/_net3.mjs [all | pickup,eye,…]   FILE=tools/out/old.html (another build) LAG=60 JITTER=15 LOSS=0.02
@@ -24,6 +27,8 @@ const browser = () => chromium.launch({ channel: 'chrome', args: ['--use-angle=d
 let fails = 0, n = 0; const ok = (c, what, extra = '') => { n++; if (!c) fails++; console.log(`  ${c ? 'PASS' : 'FAIL'}  ${what}${extra !== '' ? '  · ' + extra : ''}`); return !!c; };
 const wait = (p, fn, arg, ms = 15000) => p.waitForFunction(fn, arg, { timeout: ms, polling: 50 }).then(() => true, () => false);
 
+// a tab loses the mouse when another one opens, and with it goes into the pause menu; a host nobody plays with (his friend is out) stands still there
+const NO_PAUSE = () => { app.input.onLockChange = null; if (app.state === 'paused') app.state = 'playing'; };
 // a match on H, then friends: join(name, team, { slow: ms the map takes to load on his computer })
 async function game(map, rule, size, fn, ai = true) {
   const ctx = await b.newContext({ viewport: { width: 640, height: 360 } }), room = 'n' + Math.random().toString(36).slice(2, 7), errs = [];
@@ -31,6 +36,7 @@ async function game(map, rule, size, fn, ai = true) {
     await p.addInitScript(() => { const t = setInterval(() => { if (!window.app || !app.soldiers) return; clearInterval(t); const S = app.soldiers, make = S.create; window.__roots = []; S.create = function (...a) { const r = make.apply(this, a); window.__roots.push(r.root); return r; }; }, 2); }); return p; };
   const H = await page('host');
   await H.goto(url + q + 'host=' + room + net); await H.waitForFunction(() => window.app && window.SF2);
+  await H.evaluate(NO_PAUSE);
   await H.evaluate(async ([map, rule, size, ai]) => {
     const S = SF2.Settings.data; S.nick = 'Host'; S.quality = 'low'; Object.assign(S.lobby, { map: SF2.MAPS.findIndex((m) => m.id === map), rule, mode: 'general', ai, allies: size[0], enemies: size[1], loadout: 0 }); S.lobby.opts = Object.assign({}, S.lobby.opts, { pickup: true, killcam: true, ff: false, dmg: 'sf2', guns: 'sf2' });
     S.loadouts[0] = { name: 'A', primary: 'm4a1', secondary: 'p226' }; await app.startMatch(); app.state = 'playing'; app.input.locked = true;
@@ -48,7 +54,7 @@ async function game(map, rule, size, fn, ai = true) {
     const p = await page(name);
     await p.addInitScript(([ms]) => { const t = setInterval(() => { if (!window.SF2) return; clearInterval(t); SF2.Settings.data.quality = 'low'; SF2.Settings.data.loadouts[0] = { name: 'A', primary: 'ak103', secondary: 'deagle' }; SF2.Settings.data.loadouts[1] = { name: 'B', primary: 'mp5k', secondary: 'p226' }; SF2.Settings.data.lobby.loadout = 0; if (ms) for (const d of SF2.MAPS) { const own = d.preload; d._preloadP = null; d.preload = () => new Promise((r) => setTimeout(r, ms)).then(() => own && own.call(d)); } }, 2); }, [o.slow || 0]);
     await p.goto(url + q + `join=${room}&name=${name}&team=${team}` + net);
-    p.inGame = () => wait(p, () => window.app && app.state === 'playing' && app.match && app.match.net && app.match.net.ready, null, 90000).then(async (r) => { await p.evaluate(() => { app.input.locked = true; }); return r; });
+    p.inGame = () => wait(p, () => window.app && app.state === 'playing' && app.match && app.match.net && app.match.net.ready, null, 90000).then(async (r) => { await p.evaluate(NO_PAUSE); await p.evaluate(() => { app.input.locked = true; }); return r; });
     if (!o.slow) { await p.inGame(); await sleep(400); }
     return p;
   };
@@ -145,6 +151,11 @@ const TESTS = {
       await A.evaluate(() => { const N = app.match.net, f = N._again; N._again = function () { f.call(this); app.input.onKey('F2'); }; }); await silent(H, 'Amy'); await isBack(H, A); await sleep(900);
       const k1 = [await guns(A), await gunsOnHost(H, 'Amy')]; const life = await A.evaluate(() => app.match.player.life); await H.evaluate(() => T.kill(T.np('Amy'), app.match.player)); await wait(A, (l) => app.match.player.alive && app.match.player.life !== l, life, 12000); await sleep(400);
       const k2 = [await guns(A), await gunsOnHost(H, 'Amy')]; ok(k1[0] === k1[1] && k2[0] === k2[1] && k2[0].startsWith('mp5k'), 'F2 pressed meanwhile: the same guns on both, the new set after the next death', `${k1.map((x) => x.split(',')[0]).join(' / ')} → ${k2.map((x) => x.split(',')[0]).join(' / ')}`);
+      // the network is gone while she runs on and takes the knife: what she sends waits in the connection, and arrives right behind her 'join'. Not for the new soldier
+      await A.evaluate(() => { const T = app.match.net.t, send = T.send, old = []; window.__old = 0; T.send = function (to, d, rel) { if (d instanceof ArrayBuffer) { old.push([to, d.slice(0), rel]); return; } send.call(T, to, d, rel); if (d && d.k === 'join') { T.send = send; setTimeout(() => { for (const x of old) send.call(T, ...x); window.__old = old.length; }, 20); } }; app.input.keys.add('KeyW'); app.cmds.switchTo(2); });
+      await sleep(1500); await A.evaluate(() => app.input.keys.clear()); await silent(H, 'Amy'); await isBack(H, A); await sleep(1500);
+      const o = [await A.evaluate(() => ({ at: app.match.player.motor.pos.toArray(), holds: app.match.weapons.current.def.id, old: window.__old })), await H.evaluate(() => { const f = T.np('Amy'); return { at: f.motor.pos.toArray(), holds: f.arsenal.current.def.id }; })], off = Math.hypot(o[0].at[0] - o[1].at[0], o[0].at[2] - o[1].at[2]);
+      ok(o[0].old > 50 && off < 0.3 && o[0].holds === o[1].holds, 'the network gone for a while: what she did then is not done by her new soldier', `${o[0].old} old packets, ${off.toFixed(2)} m apart, in the hand ${o[0].holds} / ${o[1].holds}`);
       stay = false; const t0 = Date.now(); await A.goto('about:blank').catch(() => {}); const gone = await wait(H, () => app.match.humans.length === 0, null, 14000); ok(gone && Date.now() - t0 < 3000, 'leaving the page for real: gone from the host at once', `${((Date.now() - t0) / 1000).toFixed(1)} s`);
     });
   },
@@ -165,15 +176,21 @@ const TESTS = {
       ok(r && !d[0].alive && !d[0].shown && !d[1].alive && !!d[1].watches && d[0].round === round && d[0].phase === 'live', 'dead when she dropped out: still dead when she is back, watching her mate', JSON.stringify(d));
       await end(); ok((await wait(A, (n) => app.match.round === n + 1 && app.match.player.alive && app.match.phase === 'live', round, 20000)) && (await H.evaluate(() => T.np('Amy').alive && T.np('Amy').model.root.visible)), 'and alive in the next round');
     });
+    // people only, the host and Amy against Bob: Amy is shot and drops out, Bob leaves, Amy comes back. Nobody is left who could end this round
+    await game('warehouse', 'rounds', [2, 1], async ({ H, join }) => {
+      const A = await join('Amy', 'alpha'), B = await join('Bob', 'bravo'); await H.evaluate(() => T.kill(T.np('Amy'), T.np('Bob'))); await sleep(500); await stop(A); await silent(H, 'Amy'); await B.close(); await wait(H, () => app.match.humans.length === 0, null, 15000); await sleep(500);
+      const waits = await H.evaluate(() => app.match.phase === 'live' && app.match.round === 1); await go(A); await isBack(H, A);
+      ok(waits && (await wait(A, () => app.match.round === 2 && app.match.player.alive && app.match.phase === 'live', null, 25000)), 'dead, out, and the last enemy gone meanwhile: a new round as soon as she is back', JSON.stringify(await H.evaluate(() => ({ round: app.match.round, phase: app.match.phase, left: Math.round(app.match.timeLeft) }))));
+    }, false);
   },
   async room() {
     const PORT = 20000 + Math.floor(Math.random() * 20000), DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'sf2-net3-')), back = spawn(process.execPath, ['server/server.mjs'], { env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR: DATA }, stdio: ['ignore', 'pipe', 'inherit'] });
     if (!ok(await Promise.race([new Promise((r) => back.stdout.on('data', (d) => { if (/SF2 backend on/.test(d)) r(true); })), new Promise((r) => back.on('exit', () => r(false))), sleep(9000)]), 'the match server runs (npm ci in server/)')) { back.kill(); return; } const b2 = await browser(), errs = [];
     try {
-      const open = async (br, nick) => { const p = await (await br.newContext({ viewport: { width: 640, height: 360 } })).newPage(); await cdnCache(p); p.on('pageerror', (e) => errs.push(nick + ': ' + e.message.slice(0, 160))); await p.goto(url + q + 'server=' + encodeURIComponent(`http://127.0.0.1:${PORT}`)); await p.waitForFunction(() => window.app && window.SF2 && app.dir);
+      const open = async (br, nick) => { const p = await (await br.newContext({ viewport: { width: 640, height: 360 } })).newPage(); await cdnCache(p); p.on('pageerror', (e) => errs.push(nick + ': ' + e.message.slice(0, 160))); await p.goto(url + q + 'server=' + encodeURIComponent(`http://127.0.0.1:${PORT}`)); await p.waitForFunction(() => window.app && window.SF2 && app.dir); await p.evaluate(NO_PAUSE);
         await p.evaluate((nick) => { const S = SF2.Settings.data; S.nick = nick; S.quality = 'low'; S.hdri = false; Object.assign(S.lobby, { map: 0, rule: 'tdm', pm: 'ai_tdm', mode: 'general', ai: true, allies: 3, enemies: 3, loadout: 0 }); S.loadouts[0] = { name: 'A', primary: 'm4a1', secondary: 'p226' }; const pre = {}; window.slow = (ms) => { const d = SF2.MAPS[0]; if (!('own' in pre)) pre.own = d.preload; d._preloadP = null; d.preload = ms ? () => new Promise((r) => setTimeout(r, ms)) : pre.own; }; }, nick); return p; };
       const H = await open(b, 'Host'), A = await open(b2, 'Amy'); let stay = true; A.on('dialog', (d) => (stay ? d.dismiss() : d.accept()).catch(() => {}));
-      await H.evaluate(() => app.createRoom()); if (!ok(await wait(H, () => app.room && app.room.online, null, 20000), 'a room')) return; await A.evaluate((c) => app.joinRoom(c), await H.evaluate(() => app.room.code)); ok(await wait(A, () => app.room && app.room.entered, null, 20000), 'Amy is in it');
+      await H.evaluate(() => app.createRoom()); if (!ok(await wait(H, () => app.room && app.room.online, null, 20000), 'a room')) throw new Error('no room'); await A.evaluate((c) => app.joinRoom(c), await H.evaluate(() => app.room.code)); ok(await wait(A, () => app.room && app.room.entered, null, 20000), 'Amy is in it');
       const play = async () => { await A.evaluate(() => app.room.status('ready')); await sleep(500); await H.evaluate(() => app.beginCountdown()); const r = (await wait(A, () => app.state === 'playing' && app.match && app.match.net && app.match.net.ready, null, 60000)) && (await wait(H, () => app.state === 'playing' && app.match && app.match.humans.length === 1, null, 60000));
         for (const p of [H, A]) await p.evaluate(() => { app.input.locked = true; }); await wait(H, () => app.match.phase === 'live', null, 15000); await H.evaluate(() => { window.T = { np: (name) => app.match.humans.find((h) => h.name === name) }; for (const bt of app.match.bots) { bt.ai.update = () => {}; bt.ai.wishX = bt.ai.wishZ = bt.ai.wishSpeed = 0; } window.__out = 0; const N = app.match.net, d = N._drop; N._drop = function (...a) { if (this.peers.has(a[0])) window.__out++; return d.apply(this, a); }; }); return r; };
       const stop = (ms) => A.evaluate((ms) => { const t = performance.now(); while (performance.now() - t < ms); }, ms), linked = async () => { const s = () => A.evaluate(() => app.match.net.lastTick); const x = await s(); await sleep(700); return (await s()) > x && (await H.evaluate(() => app.match.humans.length === 1 && app.match.humans[0].ackSeq > 0)); };
@@ -189,7 +206,17 @@ const TESTS = {
       // a host who does not answer: back in the room after 15 s
       ok(await play(), 'the next match, both are in it again'); await H.evaluate(() => { const t = app.match.net.t, on = t.onMessage; t.onMessage = (f, d) => { if (!d || d.k !== 'join') on(f, d); }; }); await silent(H, 'Amy');
       const g0 = Date.now(); ok((await wait(A, () => app.state === 'lobby' && !app.match, null, 22000)) && Date.now() - g0 > 13000, 'a host who does not answer: back in the room after 15 s', `${((Date.now() - g0) / 1000).toFixed(0)} s`); await H.evaluate(() => app.returnToLobby()); await wait(H, () => app.state === 'lobby', null, 10000); await sleep(600);
-      ok(await play(), 'one more match'); await A.mouse.click(300, 170); stay = false; const t2 = Date.now(); await A.goto('about:blank').catch(() => {});
+      // out of it by the menu while she is coming in again (the host has a new soldier for her already), then F5: one soldier, with the guns she has on her own screen
+      // (the statistics go nowhere here: _post is replaced)
+      await A.evaluate(() => { const s = app.stats; let n = 0; window.__rows = []; s.on = true; s.sid = 'test'; s._post = async (fn, p) => { window.__rows.push([fn, p]); return fn === 'stats_match_start' ? ++n : true; }; SF2.Settings.data.loadouts[1] = { name: 'B', primary: 'mp5k', secondary: 'p226' }; });
+      ok(await play(), 'one more match'); const kills = (n) => H.evaluate((n) => { const m = app.match, f = T.np('Amy'), l = m.bots.filter((x) => x.team !== f.team && x.alive).slice(0, n); for (const v of l) { v.spawnProtect = 0; m.applyDamage(v, 999, 'chest', f, SF2.WEAPON_DEFS.m4a1, new SF2.THREE.Vector3(0, 0, 1), v.motor.pos.clone()); } return l.length; }, n);
+      await A.evaluate(() => app.input.onKey('F2')); await H.evaluate(() => { const m = app.match, v = T.np('Amy'); v.spawnProtect = 0; m.applyDamage(v, 999, 'chest', m.bots.find((x) => x.team !== v.team), SF2.WEAPON_DEFS.m4a1, new SF2.THREE.Vector3(0, 0, 1), v.motor.pos.clone()); }); await wait(A, () => app.match.player.alive && app.match.weapons.weapons[0].def.id === 'mp5k', null, 12000); let made = await kills(2); await sleep(600);
+      await H.evaluate(() => { const t = app.match.net.t, send = t.send; t.send = function (to, d, rel) { if (d && d.k === 'welcome') return; send.call(t, to, d, rel); }; window.__open = () => { t.send = send; }; }); await silent(H, 'Amy'); const mid2 = (await wait(A, () => app.match.net && !app.match.net.ready, null, 5000)) && (await wait(H, () => app.match.humans.length === 1, null, 5000));
+      await A.evaluate(() => { app.returnToLobby(); }); await wait(A, () => app.state === 'lobby', null, 10000); await H.evaluate(() => window.__open()); await A.evaluate(() => app.beginCountdown());
+      const again = await wait(A, () => app.state === 'playing' && app.match && app.match.net && app.match.net.ready, null, 60000); await sleep(600); const gg = [await guns(A), await gunsOnHost(H, 'Amy')]; ok(mid2 && again && gg[0] === gg[1], 'left by the menu while coming in again, then F5: the same guns on both', gg.map((x) => x.split(',')[0]).join(' / '));
+      made += await kills(1); await sleep(600); await H.evaluate(() => app.match.endMatch('bravo')); await wait(A, () => app.state === 'ended', null, 8000); await sleep(200); const rows = await A.evaluate(() => window.__rows.filter((r) => r[0] === 'stats_match_end').map((r) => r[1].k)); ok(made === 3 && rows.length === 2 && rows[0] + rows[1] === made, 'the play statistics count each of her kills once', `made ${made}, written ${rows.join(' + ')}`);
+      for (const p of [H, A]) await p.evaluate(() => { app.returnToLobby(); }); for (const p of [H, A]) await wait(p, () => app.state === 'lobby', null, 10000); await sleep(600);
+      ok(await play(), 'the last match'); await A.mouse.click(300, 170); stay = false; const t2 = Date.now(); await A.goto('about:blank').catch(() => {});
       ok((await wait(H, () => app.match.humans.length === 0 && app.room.members.length === 1, null, 14000)) && Date.now() - t2 < 3000, 'the page closed: gone from the match and the room at once', `${((Date.now() - t2) / 1000).toFixed(1)} s`);
     } catch (e) { ok(false, 'the test itself', e.message.slice(0, 300)); }
     if (errs.length) ok(false, 'no errors on any screen', [...new Set(errs)].slice(0, 3).join(' | ')); await b2.close(); back.kill(); await sleep(200); fs.rmSync(DATA, { recursive: true, force: true });
@@ -209,15 +236,26 @@ const TESTS = {
       await H.evaluate(() => { const m = app.match; T.kill(m.bots.find((x) => x.team === 'alpha' && x.alive), T.np('Amy')); }); await sleep(600); await silent(H, 'Amy'); await wait(H, () => app.match.humans.length === 2, null, 6000); await wait(A, () => app.match.net.ready && app.match.player.netId === app.match.net.welcome.you, null, 6000); await sleep(900);
       const t = [await board(H), await board(A), await board(B)]; ok(t[0] === t[1] && t[0] === t[2] && t[0] !== s[0], 'Amy out and in again: her score, and everybody else\'s, is the same on all three', t[0] === t[1] && t[0] === t[2] ? t[0] : t.join(' — '));
     });
+    // her soldier waits at the base while her map loads, and is shot there
+    await game('warehouse', 'rounds', [2, 2], async ({ H, join }) => {
+      const A = await join('Amy', 'bravo', { slow: 9000 }); await wait(H, () => app.match.humans.length === 1, null, 20000); await H.evaluate(() => T.kill(T.np('Amy'), app.match.player)); ok(!(await A.evaluate(() => !!(app.match && app.match.net && app.match.net.ready))), "rounds: Amy's soldier is shot while her map still loads");
+      await A.inGame(); await sleep(1200); const u = await A.evaluate(() => { const p = app.match.player; return { alive: p.alive, deaths: p.deaths, watches: p.spectating ? p.spectating.name : null }; }), h = await H.evaluate(() => ({ alive: T.np('Amy').alive, deaths: T.np('Amy').deaths, round: app.match.round, phase: app.match.phase }));
+      ok(!h.alive && h.phase === 'live' && !u.alive && u.deaths === 1 && h.deaths === 1 && !!u.watches, 'when it is built she sees that she is out, and watches her mate', JSON.stringify({ u, h }));
+      await H.evaluate(() => { const m = app.match; for (const c of [...m.combatants]) if (c.team === 'bravo' && c.alive) T.kill(c, m.player); }); ok(await wait(A, (n) => app.match.round === n + 1 && app.match.player.alive && app.match.phase === 'live', h.round, 25000), 'and the next round brings her back');
+    });
   },
   async killcam() {
     await game('warehouse', 'tdm', [3, 3], async ({ H, join }) => {
-      await join('Amy', 'bravo'); await sleep(1500);
+      const A = await join('Amy', 'bravo'); await sleep(1500);
       await H.evaluate(() => { const m = app.match; m.player.spawnProtect = 0; T.kill(T.np('Amy'), m.player); }); await sleep(500);
       await H.evaluate(() => { const m = app.match; T.kill(m.player, m.bots.find((x) => x.team === 'bravo')); });
       ok(await wait(H, () => app.match.kc && app.match.kc.t !== null, null, 5000), 'the host watches his own death again'); ok(await wait(H, () => T.np('Amy').alive && app.match.kc, null, 6000), 'Amy comes back while it runs');
       await wait(H, () => !app.match.kc, null, 9000); await sleep(200); const v = await H.evaluate(() => { const f = T.np('Amy'); return { alive: f.alive, shown: f.model.root.visible, bots: app.match.bots.every((x) => x.model.root.visible === x.alive) }; });
       ok(v.alive && v.shown, 'after it she is visible to the host', JSON.stringify(v));
+      // she drops out, is back, and kills him 2 s later: the record of the time she was not there is no use
+      await wait(H, () => app.match.player.alive, null, 9000); await silent(H, 'Amy'); await isBack(H, A); await sleep(2000);
+      const n = await H.evaluate(async () => { const m = app.match, c = m.camera, t = performance.now(); let shown = 0, none = 0; m.player.spawnProtect = 0; T.kill(m.player, T.np('Amy')); while (performance.now() - t < 6000 && (performance.now() - t < 1500 || m.kc)) { await new Promise((r) => requestAnimationFrame(r)); if (m.kc && m.kc.t !== null) { shown++; if (![c.position.x, c.position.y, c.quaternion.x].every(Number.isFinite)) none++; } } return { shown, none }; });
+      ok(n.shown > 10 && n.none === 0, 'killed by her 2 s after she came back: the replay has a picture all the time', `${n.shown} frames, ${n.none} without`);
     });
   },
   async relic() {

@@ -714,9 +714,11 @@ class Match {
     R.frames.push({ t: this.time, f }); while (R.frames.length && this.time - R.frames[0].t > 5.5) R.frames.shift();
     while (R.shots.length && this.time - R.shots[0].t > 5.5) R.shots.shift();
   }
+  // v74c somebody came in or left (online): the record goes by the soldiers' places in the list. It starts again; a killcam that runs is over
+  crowdChanged() { this.rec.frames.length = 0; this.rec.shots.length = 0; }
   recordShot(shooter, from, to, def) { if (this.net && this.net.role === 'host') this.net.onShot(shooter, from, to, def); if (!this.kc || this.kc.t === null) this.rec.shots.push({ t: this.time, i: this.combatants.indexOf(shooter), from: from.clone(), to: to.clone(), def }); }
   _startKillcam(killer, def) {
-    if (Settings.data.killcam === false || this.isClient || !killer || killer.isPlayer || !this.rules.respawns || this.rec.frames.length < 20) return;
+    if (Settings.data.killcam === false || this.isClient || !killer || killer.isPlayer || !this.combatants.includes(killer) || !this.rules.respawns || this.rec.frames.length < 20) return;
     const t0 = Math.max(this.rec.frames[0].t, this.time - 3.2), t1 = this.time + 0.35;
     this.kc = { killer, ki: this.combatants.indexOf(killer), def, t: null, t0, t1, delay: 0.9, shotIdx: 0, phase: [] };
     const pw = this.weapons.weapons.find((w) => w.def.slot === 'primary') || this.weapons.current;
@@ -992,7 +994,7 @@ class Match {
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i], b = d.body; d.t += dt;
       d.glow.position.set(b.position.x, b.position.y + 0.06, b.position.z); d.glow.material.opacity = 0.32 + 0.2 * Math.sin(this.time * 4 + d.id);
-      if (d.t > 55) { this.removeDrop(d); continue; }
+      if (d.t > 55 && !this.isClient) { this.removeDrop(d); continue; } // (v74c a client is told, clientUndrop: by its own clock it was too early whenever the host's page had stood still)
       if (!p.alive || !this.canMove()) continue;
       const dx = b.position.x - p.motor.pos.x, dz = b.position.z - p.motor.pos.z, dist = Math.hypot(dx, dz), dy = b.position.y - p.motor.pos.y;
       if (dist > 2.0 || dy < -0.8 || dy > 1.8 || ws.slotIndex(d.def.slot) < 0) continue;

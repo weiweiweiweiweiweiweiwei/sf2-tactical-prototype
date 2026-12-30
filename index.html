@@ -26011,6 +26011,7 @@ var NetPlayer = class _NetPlayer extends Human {
     if (team === game.player.team) this.tag = Bot.prototype._makeTag.call(this);
     this.pending = /* @__PURE__ */ new Map();
     this.ackSeq = 0;
+    this.fromSeq = opts.seq >>> 0;
     this.holeT = 0;
     this.respawnT = 0;
   }
@@ -26048,8 +26049,9 @@ var NetPlayer = class _NetPlayer extends Human {
   }
   // Commands arrive in packets (each carries the last few, so one lost packet costs nothing), possibly out of order:
   // they are kept by sequence number and replayed strictly in order.
+  // (v74c fromSeq: those made before he came in are not for this soldier, NetClient._join)
   pushCmds(list) {
-    for (const c of list) if (c.seq > this.ackSeq && !this.pending.has(c.seq)) this.pending.set(c.seq, c);
+    for (const c of list) if (c.seq > this.ackSeq && c.seq > this.fromSeq && !this.pending.has(c.seq)) this.pending.set(c.seq, c);
   }
   // Every command is simulated exactly once, in order, with the same fixed step the client used — never invented. None
   // arrived yet (jitter): the soldier waits this tick (his own client already predicted it). A backlog is worked off two
@@ -29889,12 +29891,17 @@ var Match = class _Match {
     while (R.frames.length && this.time - R.frames[0].t > 5.5) R.frames.shift();
     while (R.shots.length && this.time - R.shots[0].t > 5.5) R.shots.shift();
   }
+  // v74c somebody came in or left (online): the record goes by the soldiers' places in the list. It starts again; a killcam that runs is over
+  crowdChanged() {
+    this.rec.frames.length = 0;
+    this.rec.shots.length = 0;
+  }
   recordShot(shooter, from, to, def) {
     if (this.net && this.net.role === "host") this.net.onShot(shooter, from, to, def);
     if (!this.kc || this.kc.t === null) this.rec.shots.push({ t: this.time, i: this.combatants.indexOf(shooter), from: from.clone(), to: to.clone(), def });
   }
   _startKillcam(killer, def) {
-    if (Settings.data.killcam === false || this.isClient || !killer || killer.isPlayer || !this.rules.respawns || this.rec.frames.length < 20) return;
+    if (Settings.data.killcam === false || this.isClient || !killer || killer.isPlayer || !this.combatants.includes(killer) || !this.rules.respawns || this.rec.frames.length < 20) return;
     const t0 = Math.max(this.rec.frames[0].t, this.time - 3.2), t1 = this.time + 0.35;
     this.kc = { killer, ki: this.combatants.indexOf(killer), def, t: null, t0, t1, delay: 0.9, shotIdx: 0, phase: [] };
     const pw = this.weapons.weapons.find((w) => w.def.slot === "primary") || this.weapons.current;
@@ -30321,7 +30328,7 @@ var Match = class _Match {
       d.t += dt;
       d.glow.position.set(b.position.x, b.position.y + 0.06, b.position.z);
       d.glow.material.opacity = 0.32 + 0.2 * Math.sin(this.time * 4 + d.id);
-      if (d.t > 55) {
+      if (d.t > 55 && !this.isClient) {
         this.removeDrop(d);
         continue;
       }
@@ -31089,8 +31096,14 @@ var NetHost = class {
   _everybodyBut(np) {
     return this.m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x));
   }
+  _out(np) {
+    return !np.alive && this.m.rules.roundBased;
+  }
+  // dead until the next round
   // v74a his game is built now. While it was, he took in nothing but the welcome (NetClient._msg): who has come and gone since — the slower his computer,
-  // the more he never saw: no soldier, no name, not on the radar, all match long — and (v30) the guns on the ground
+  // the more he never saw: no soldier, no name, not on the radar, all match long — and (v30) the guns on the ground. v74c And how he stands himself: his
+  // soldier waits at the base meanwhile, and may be shot there. In the round modes he then saw himself alive, ran and fired, and nobody saw him until the
+  // next round; and his own deaths of that time were on everybody's board but his
   _here(from) {
     const np = this.peers.get(from), m = this.m;
     if (!np) {
@@ -31098,7 +31111,7 @@ var NetHost = class {
       return;
     }
     np.heardT = m.time;
-    this.t.send(from, { k: "roster", all: this._everybodyBut(np) });
+    this.t.send(from, { k: "roster", all: this._everybodyBut(np), me: { s: tally(np), out: this._out(np), life: np.life & 255 } });
     for (const g of m.drops) this.t.send(from, { k: "drop", id: g.id, w: NET_WI[g.def.id] ?? 0, a: g.ammo, r: g.reserve, p: v3arr(g.body.position), v: [0, 0, 0] });
   }
   // v74a somebody plays on whose soldier is gone (dropped after 10 s of silence, frame()): he is told, once a second at most, and comes in again
@@ -31121,16 +31134,18 @@ var NetHost = class {
       return;
     }
     const m = this.m;
-    if (!this.peers.has(from)) {
+    const fresh = !this.peers.has(from);
+    if (fresh) {
       if (m.phase === "over") {
         this.t.send(from, { k: "reject", why: "這場對戰已經結束" });
         return;
       }
       const team = d.team === "alpha" || d.team === "bravo" ? d.team : this._balance();
       const full = m.combatants.filter((c2) => c2.team === team).length >= (team === "alpha" ? m.config.allies : m.config.enemies);
-      const bot = full && m.bots.filter((b) => b.team === team).pop();
+      const was = this.past.get(from), out = !!was && was.out === m.round && m.phase === "live", bots = m.bots.filter((b) => b.team === team);
+      const bot = full && (out && bots.find((b) => !b.alive) || bots.pop());
       if (bot) this._removeBot(bot);
-      const np2 = new NetPlayer(m, team, safeName(d.name, "Friend"), from, d), was = this.past.get(from);
+      const np2 = new NetPlayer(m, team, safeName(d.name, "Friend"), from, d);
       if (was) {
         setTally(np2, was.s);
         np2.evo = was.evo;
@@ -31140,9 +31155,10 @@ var NetHost = class {
       m.humans.push(np2);
       m.combatants.push(np2);
       this.peers.set(from, np2);
+      m.crowdChanged();
       const sp = m.pickSpawn(team, [], false);
       np2.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw);
-      if (was && was.out === m.round && m.phase === "live") {
+      if (out) {
         np2.alive = false;
         np2.hp = 0;
         np2.model.root.visible = false;
@@ -31166,13 +31182,14 @@ var NetHost = class {
       pos: v3arr(np.motor.pos),
       yaw: np.yaw,
       s: tally(np),
-      out: !np.alive,
+      out: this._out(np),
       cfg: { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts },
       // v58: room options too (damage model, ff, pickup)
       roster: this._everybodyBut(np),
       phase: m.phase,
       time: m.time
     });
+    if (fresh) m.checkEnd();
   }
   _info(c) {
     const def = c.isPlayer ? this.m.weapons.current.def : c.def;
@@ -31189,6 +31206,7 @@ var NetHost = class {
     if (b.glint) m.scene.remove(b.glint);
     m.bots.splice(m.bots.indexOf(b), 1);
     m.combatants.splice(m.combatants.indexOf(b), 1);
+    m.crowdChanged();
     for (const [peer] of this.peers) this.t.send(peer, { k: "roster", remove: b.netId });
   }
   _drop(peer, why) {
@@ -31200,6 +31218,7 @@ var NetHost = class {
     np.remove();
     m.humans.splice(m.humans.indexOf(np), 1);
     m.combatants.splice(m.combatants.indexOf(np), 1);
+    m.crowdChanged();
     for (const [p] of this.peers) this.t.send(p, { k: "roster", remove: np.netId });
     if (m.phase !== "over") this.app.hud.toast(`${np.name} ${why}`);
     if (this.onRoster) this.onRoster();
@@ -31428,8 +31447,10 @@ var NetClient = class {
   over() {
     if (!this.m || this.m.phase !== "over") this._refused("這場對戰已經結束");
   }
+  // (v74c seq: the last command he has made. What he sent while the network was gone still waits in the connection and arrives after this: not for the new soldier.
+  // The host ran him about with it, up to 58 m from where he saw himself, and he had another weapon in his hand there than here)
   _join(to = "*") {
-    this.t.send(to, { k: "join", v: NET_VERSION, name: this.opts.name, team: this.match ? this.team : this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() });
+    this.t.send(to, { k: "join", v: NET_VERSION, seq: this.app.cmds.seq, name: this.opts.name, team: this.match ? this.team : this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() });
   }
   // v74a the host has taken our soldier out (NetHost._stranger): he heard nothing of us for 10 s — the browser's "leave this page?" was open (Ctrl+W: crouch
   // and forward), the computer slept, the map took long to build. Everybody stood still then and no shot did anything, without a word, until he left
@@ -31448,6 +31469,10 @@ var NetClient = class {
     }
     this._join();
   }
+  _leave() {
+    if (this.hostId || this.match) this.t.send(this.hostId || "*", { k: "leave" });
+  }
+  // (v74c also while he is coming in again: the host has his new soldier already, and kept it, with the guns of that time, for when he pressed F5)
   start() {
     const join = /* @__PURE__ */ __name(() => {
       if (!this.hostId) this._join();
@@ -31538,7 +31563,10 @@ var NetClient = class {
       m.app.post.flash(d.s, 0.6 + 4.2 * d.s);
       m.audio.deafen(d.s * 0.9, 1 + 3 * d.s);
     } else if (d.k === "roster") {
-      if (Array.isArray(d.all)) this._everybody(d.all);
+      if (Array.isArray(d.all)) {
+        this._everybody(d.all);
+        this._me(d.me);
+      }
       if (d.add) this._ghost(d.add);
       if (d.remove) this._unghost(d.remove);
     } else if (d.k === "round") {
@@ -31597,11 +31625,7 @@ var NetClient = class {
     p.life = w.life;
     p.spawnProtect = CFG.spawnProtect;
     setTally(p, w.s);
-    if (w.out) {
-      p.alive = false;
-      p.hp = 0;
-      p.deathT = 9;
-    }
+    if (w.out) this._fallen(p);
     this.ready = true;
     clearInterval(this.keepTimer);
     this.t.send(this.hostId, { k: "here" });
@@ -31610,9 +31634,22 @@ var NetClient = class {
       this.queueLoadout(activeLoadouts(m.gunSet)[picked]);
     }
     if (!this._unload) {
-      this._unload = () => this.t.send(this.hostId, { k: "leave" });
+      this._unload = () => this._leave();
       addEventListener("pagehide", this._unload);
     }
+  }
+  _fallen(p) {
+    p.alive = false;
+    p.hp = 0;
+    p.deathT = 9;
+  }
+  // dead in this round (NetHost._out): he watches the others (Match.frame)
+  // v74c how the host has him, now that his game runs (NetHost._here) — unless a snapshot has already brought him back since
+  _me(me) {
+    if (!me || typeof me !== "object") return;
+    const p = this.m.player;
+    setTally(p, me.s);
+    if (me.out && p.alive && (me.life - (p.life || 0) & 255) < 128) this._fallen(p);
   }
   _ghost(info) {
     if (!this.m) return;
@@ -31771,7 +31808,7 @@ var NetClient = class {
     for (const g of this.ghosts.values()) g.update(dt, rt);
   }
   close() {
-    if (this.hostId) this.t.send(this.hostId, { k: "leave" });
+    this._leave();
     clearInterval(this.joinTimer);
     clearInterval(this.keepTimer);
     clearTimeout(this.giveUp);
@@ -33115,6 +33152,7 @@ var PlayStats = class {
     const a = this.app, r = a.room, humans = r && r.members ? r.members.length : 1, c = m.config || {};
     this.mt0 = performance.now();
     this.msid = this.sid;
+    this.had = this._tally(m.player);
     this.mp = this._post("stats_match_start", {
       sid: this.sid,
       map: m.def.id,
@@ -33126,13 +33164,16 @@ var PlayStats = class {
       diff: DIFFICULTY[c.difficulty] ? DIFFICULTY[c.difficulty].name : String(c.difficulty ?? "")
     });
   }
+  _tally(p) {
+    return [p.kills, p.deaths, p.assists, p.score];
+  }
   // finished = the result screen (App.onMatchEnd); otherwise left early (App._teardownMatch, the tab closed)
   matchEnd(m, finished, keep = false) {
     if (!this.on || !this.mp) return;
-    const mp = this.mp, sid = this.msid, p = m && m.player;
+    const mp = this.mp, sid = this.msid, p = m && m.player, [k, d, a, score] = p ? this._tally(p).map((x, i) => x - this.had[i]) : [null, null, null, null];
     this.mp = null;
     const result = !finished ? "quit" : !m.winner ? "draw" : m.winner === p.team ? "win" : "lose";
-    const body = { sid, finished, result, dur: Math.round((performance.now() - this.mt0) / 1e3), k: p ? p.kills : null, d: p ? p.deaths : null, a: p ? p.assists : null, score: p ? p.score : null };
+    const body = { sid, finished, result, dur: Math.round((performance.now() - this.mt0) / 1e3), k, d, a, score };
     mp.then((mid) => {
       if (mid) this._post("stats_match_end", { ...body, mid }, keep);
     });

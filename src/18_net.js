@@ -136,11 +136,14 @@ class NetHost {
     else if (d.k === 'here') this._here(from);
   }
   _everybodyBut(np) { return this.m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x)); }
+  _out(np) { return !np.alive && this.m.rules.roundBased; } // dead until the next round
   // v74a his game is built now. While it was, he took in nothing but the welcome (NetClient._msg): who has come and gone since — the slower his computer,
-  // the more he never saw: no soldier, no name, not on the radar, all match long — and (v30) the guns on the ground
+  // the more he never saw: no soldier, no name, not on the radar, all match long — and (v30) the guns on the ground. v74c And how he stands himself: his
+  // soldier waits at the base meanwhile, and may be shot there. In the round modes he then saw himself alive, ran and fired, and nobody saw him until the
+  // next round; and his own deaths of that time were on everybody's board but his
   _here(from) {
     const np = this.peers.get(from), m = this.m; if (!np) { this._stranger(from); return; }
-    np.heardT = m.time; this.t.send(from, { k: 'roster', all: this._everybodyBut(np) });
+    np.heardT = m.time; this.t.send(from, { k: 'roster', all: this._everybodyBut(np), me: { s: tally(np), out: this._out(np), life: np.life & 255 } });
     for (const g of m.drops) this.t.send(from, { k: 'drop', id: g.id, w: NET_WI[g.def.id] ?? 0, a: g.ammo, r: g.reserve, p: v3arr(g.body.position), v: [0, 0, 0] });
   }
   // v74a somebody plays on whose soldier is gone (dropped after 10 s of silence, frame()): he is told, once a second at most, and comes in again
@@ -150,37 +153,40 @@ class NetHost {
   _join(from, d) {
     if (d.v !== NET_VERSION) { this.t.send(from, { k: 'reject', why: '版本不同，請重新整理頁面' }); return; }
     const m = this.m;
-    if (!this.peers.has(from)) {
+    const fresh = !this.peers.has(from);
+    if (fresh) {
       if (m.phase === 'over') { this.t.send(from, { k: 'reject', why: '這場對戰已經結束' }); return; } // v29: every mode works online
       const team = d.team === 'alpha' || d.team === 'bravo' ? d.team : this._balance();
       const full = m.combatants.filter((c) => c.team === team).length >= (team === 'alpha' ? m.config.allies : m.config.enemies);
-      const bot = full && m.bots.filter((b) => b.team === team).pop(); if (bot) this._removeBot(bot); // a friend takes a bot's place (v74a only when the team is full: one who comes back takes his own)
-      const np = new NetPlayer(m, team, safeName(d.name, 'Friend'), from, d), was = this.past.get(from); if (was) { setTally(np, was.s); np.evo = was.evo; } // (v74a his score goes on)
-      np.netId = ++m.netSeq; np.heardT = m.time; m.humans.push(np); m.combatants.push(np); this.peers.set(from, np);
+      const was = this.past.get(from), out = !!was && was.out === m.round && m.phase === 'live', bots = m.bots.filter((b) => b.team === team); // v74a out: he had died in this round. Coming back does not bring him to life, the next round does
+      const bot = full && ((out && bots.find((b) => !b.alive)) || bots.pop()); if (bot) this._removeBot(bot); // a friend takes a bot's place (v74a only when the team is full: one who comes back takes his own; v74c one who is out takes a dead bot's, not the last living one's)
+      const np = new NetPlayer(m, team, safeName(d.name, 'Friend'), from, d); if (was) { setTally(np, was.s); np.evo = was.evo; } // (v74a his score goes on)
+      np.netId = ++m.netSeq; np.heardT = m.time; m.humans.push(np); m.combatants.push(np); this.peers.set(from, np); m.crowdChanged();
       const sp = m.pickSpawn(team, [], false); np.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw); // (v68p a first spawn is at the base, like SF2's)
-      if (was && was.out === m.round && m.phase === 'live') { np.alive = false; np.hp = 0; np.model.root.visible = false; if (np.tag) np.tag.visible = false; } // v74a he had died in this round: coming back does not bring him to life, the next round does
+      if (out) { np.alive = false; np.hp = 0; np.model.root.visible = false; if (np.tag) np.tag.visible = false; }
       m.applyEnvIntensity();
       for (const [peer] of this.peers) if (peer !== from) this.t.send(peer, { k: 'roster', add: this._info(np) });
       this.app.hud.toast(`${np.name} ${was ? '回到了對戰' : '加入了對戰'}（${team === 'alpha' ? '藍隊' : '紅隊'}）`);
       if (this.onRoster) this.onRoster();
     }
     const np = this.peers.get(from), c = m.config; np.heardT = m.time;
-    this.t.send(from, { k: 'welcome', v: NET_VERSION, match: this.id, you: np.netId, team: np.team, name: np.name, life: np.life, pos: v3arr(np.motor.pos), yaw: np.yaw, s: tally(np), out: !np.alive,
+    this.t.send(from, { k: 'welcome', v: NET_VERSION, match: this.id, you: np.netId, team: np.team, name: np.name, life: np.life, pos: v3arr(np.motor.pos), yaw: np.yaw, s: tally(np), out: this._out(np),
       cfg: { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts }, // v58: room options too (damage model, ff, pickup)
       roster: this._everybodyBut(np), phase: m.phase, time: m.time });
+    if (fresh) m.checkEnd(); // v74c (when he has the welcome) he may be out, and nobody else left of his team or against it: nothing would end this round before its time is up
   }
   _info(c) { const def = c.isPlayer ? this.m.weapons.current.def : c.def; return { id: c.netId, team: c.team, name: c.name, kind: c.isBot ? 'bot' : 'human', w: NET_WI[def.id] ?? 0, s: tally(c) }; }
   _removeBot(b) {
     const m = this.m; m.rules.onDeath(b); // (v74a to the mode he has died: the relic falls where he stood)
     b.removed = true; b.alive = false; b.respawnT = Infinity; m.scene.remove(b.model.root); if (b.tag) m.scene.remove(b.tag); if (b.glint) m.scene.remove(b.glint);
-    m.bots.splice(m.bots.indexOf(b), 1); m.combatants.splice(m.combatants.indexOf(b), 1);
+    m.bots.splice(m.bots.indexOf(b), 1); m.combatants.splice(m.combatants.indexOf(b), 1); m.crowdChanged();
     for (const [peer] of this.peers) this.t.send(peer, { k: 'roster', remove: b.netId });
   }
   _drop(peer, why) {
     const np = this.peers.get(peer), m = this.m; if (!np) return;
     this.past.set(peer, { s: tally(np), evo: np.evo, out: m.rules.roundBased && !np.alive ? m.round : -1 }); // (v74a out: the round he lies dead in)
     m.rules.onDeath(np); // (v74a as in _removeBot)
-    this.peers.delete(peer); np.remove(); m.humans.splice(m.humans.indexOf(np), 1); m.combatants.splice(m.combatants.indexOf(np), 1);
+    this.peers.delete(peer); np.remove(); m.humans.splice(m.humans.indexOf(np), 1); m.combatants.splice(m.combatants.indexOf(np), 1); m.crowdChanged();
     for (const [p] of this.peers) this.t.send(p, { k: 'roster', remove: np.netId });
     if (m.phase !== 'over') this.app.hud.toast(`${np.name} ${why}`);
     if (this.onRoster) this.onRoster();
@@ -299,7 +305,9 @@ class NetClient {
   }
   // the room says the match is over (App.onRoomChange), and we never heard so: taken out of it before, or still loading
   over() { if (!this.m || this.m.phase !== 'over') this._refused('這場對戰已經結束'); }
-  _join(to = '*') { this.t.send(to, { k: 'join', v: NET_VERSION, name: this.opts.name, team: this.match ? this.team : this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() }); }
+  // (v74c seq: the last command he has made. What he sent while the network was gone still waits in the connection and arrives after this: not for the new soldier.
+  // The host ran him about with it, up to 58 m from where he saw himself, and he had another weapon in his hand there than here)
+  _join(to = '*') { this.t.send(to, { k: 'join', v: NET_VERSION, seq: this.app.cmds.seq, name: this.opts.name, team: this.match ? this.team : this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() }); }
   // v74a the host has taken our soldier out (NetHost._stranger): he heard nothing of us for 10 s — the browser's "leave this page?" was open (Ctrl+W: crouch
   // and forward), the computer slept, the map took long to build. Everybody stood still then and no shot did anything, without a word, until he left
   // and joined again himself. In again at once: same match, same team, same score
@@ -309,6 +317,7 @@ class NetClient {
     if (this.m) { this.m.app.hud.toast('連線停頓太久，正在重新加入…'); clearTimeout(this.giveUp); this.giveUp = setTimeout(() => this._refused('房主沒有回應'), 15000); }
     this._join(); // (once: he is there, and what is sent reliably arrives)
   }
+  _leave() { if (this.hostId || this.match) this.t.send(this.hostId || '*', { k: 'leave' }); } // (v74c also while he is coming in again: the host has his new soldier already, and kept it, with the guns of that time, for when he pressed F5)
   start() {
     const join = () => { if (!this.hostId) this._join(); }; join(); this.joinTimer = setInterval(join, 1000);
     // v27: while this side still builds its map the host already has our soldier — keep him from timing us out (10 s)
@@ -342,7 +351,7 @@ class NetClient {
     } else if (d.k === 'dmg') { const p = m.player; if (p.alive) { p.hp = d.hp; p.onDamaged(d.amt, null, new THREE.Vector3(...d.from)); } }
     else if (d.k === 'flash') { m.app.post.flash(d.s, 0.6 + 4.2 * d.s); m.audio.deafen(d.s * 0.9, 1 + 3 * d.s); }
     else if (d.k === 'roster') {
-      if (Array.isArray(d.all)) this._everybody(d.all); // v74a (NetHost._here)
+      if (Array.isArray(d.all)) { this._everybody(d.all); this._me(d.me); } // v74a (NetHost._here)
       if (d.add) this._ghost(d.add); if (d.remove) this._unghost(d.remove);
     }
     else if (d.k === 'round') { if (d.ev === 'start') m.clientRoundStart(d.n | 0); else if (d.ev === 'end') m.clientRoundEnd(d.w === 'alpha' || d.w === 'bravo' ? d.w : null, String(d.why || '').slice(0, 30)); }
@@ -367,11 +376,17 @@ class NetClient {
     this._everybody(w.roster); for (const g of this.ghosts.values()) g.buf.length = 0;
     m.phase = w.phase === 'live' || w.phase === 'roundEnd' ? w.phase : 'freeze'; m.freezeT = 0;
     p.respawn(new THREE.Vector3(...w.pos), w.yaw); p.life = w.life; p.spawnProtect = CFG.spawnProtect; setTally(p, w.s);
-    if (w.out) { p.alive = false; p.hp = 0; p.deathT = 9; } // (dead in this round, NetHost._join: he watches the others)
+    if (w.out) this._fallen(p);
     this.ready = true; clearInterval(this.keepTimer); this.t.send(this.hostId, { k: 'here' });
     if (again && picked !== null && picked !== this.lo) { m.nextSpawnLoadoutIndex = picked; this.queueLoadout(activeLoadouts(m.gunSet)[picked]); }
     // v74a sent when the page really goes (pagehide), not when the browser asks whether it should (beforeunload): he may stay
-    if (!this._unload) { this._unload = () => this.t.send(this.hostId, { k: 'leave' }); addEventListener('pagehide', this._unload); }
+    if (!this._unload) { this._unload = () => this._leave(); addEventListener('pagehide', this._unload); }
+  }
+  _fallen(p) { p.alive = false; p.hp = 0; p.deathT = 9; } // dead in this round (NetHost._out): he watches the others (Match.frame)
+  // v74c how the host has him, now that his game runs (NetHost._here) — unless a snapshot has already brought him back since
+  _me(me) {
+    if (!me || typeof me !== 'object') return; const p = this.m.player; setTally(p, me.s);
+    if (me.out && p.alive && ((me.life - (p.life || 0)) & 255) < 128) this._fallen(p);
   }
   _ghost(info) { if (!this.m) return; let g = this.ghosts.get(info.id); if (!g) { g = new Ghost(this.m, info); this.ghosts.set(info.id, g); this.m.combatants.push(g); } setTally(g, info.s); }
   _everybody(list) { for (const id of [...this.ghosts.keys()]) if (!list.some((x) => x.id === id)) this._unghost(id); for (const x of list) this._ghost(x); }
@@ -459,7 +474,7 @@ class NetClient {
     for (const g of this.ghosts.values()) g.update(dt, rt);
   }
   close() {
-    if (this.hostId) this.t.send(this.hostId, { k: 'leave' }); clearInterval(this.joinTimer); clearInterval(this.keepTimer); clearTimeout(this.giveUp); this.t.close(); if (this.m && this.m.net === this) this.m.net = null;
+    this._leave(); clearInterval(this.joinTimer); clearInterval(this.keepTimer); clearTimeout(this.giveUp); this.t.close(); if (this.m && this.m.net === this) this.m.net = null;
     if (this._unload) removeEventListener('pagehide', this._unload); this._welcomed({ reject: '已離開' });
   }
 }
