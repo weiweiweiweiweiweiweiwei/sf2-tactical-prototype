@@ -26,7 +26,7 @@ class NetPlayer extends Human {
     this.arsenal = new Arsenal(game, this); this.arsenal.remote = true; this.arsenal.init(loadoutDefs(game.mode, this.loadout));
     this.model = game.app.soldiers.create(team, this.def.model || this.def.id); this.model.root.scale.setScalar(game.def.traversal ? 1 : CFG.player.bodyScale); /* (v66j SF2's 1.56 m soldier) */ game.scene.add(this.model.root); this.modelGun = this.def.id; // (v67l v66j's comment had swallowed these two: online, nobody else's soldier was in the scene)
     if (team === game.player.team) this.tag = Bot.prototype._makeTag.call(this);
-    this.pending = new Map(); this.ackSeq = 0; this.holeT = 0; this.respawnT = 0;
+    this.pending = new Map(); this.ackSeq = 0; this.fromSeq = opts.seq >>> 0; this.holeT = 0; this.respawnT = 0;
   }
   static validLoadout(l, set = 'sf2') { // (v67h a gun of the match's set only)
     const ap = set === 'apex', ok = (id, slot) => id && WEAPON_DATABASE[id] && WEAPON_DATABASE[id].slot === slot && !!WEAPON_DATABASE[id].apexKey === ap;
@@ -48,7 +48,8 @@ class NetPlayer extends Human {
 
   // Commands arrive in packets (each carries the last few, so one lost packet costs nothing), possibly out of order:
   // they are kept by sequence number and replayed strictly in order.
-  pushCmds(list) { for (const c of list) if (c.seq > this.ackSeq && !this.pending.has(c.seq)) this.pending.set(c.seq, c); }
+  // (v74c fromSeq: those made before he came in are not for this soldier, NetClient._join)
+  pushCmds(list) { for (const c of list) if (c.seq > this.ackSeq && c.seq > this.fromSeq && !this.pending.has(c.seq)) this.pending.set(c.seq, c); }
   // Every command is simulated exactly once, in order, with the same fixed step the client used — never invented. None
   // arrived yet (jitter): the soldier waits this tick (his own client already predicted it). A backlog is worked off two
   // per tick. So the host replays the client's input stream exactly: same position, same shots, same spread.
@@ -96,12 +97,16 @@ class NetPlayer extends Human {
     this.arsenal.exitADS(); this.arsenal.trigger = false;
   }
   respawn(point, yaw) {
-    if (this.nextLoadout) { this.loadout = this.nextLoadout; this.nextLoadout = null; this.arsenal.rebuild(loadoutDefs(this.game.mode, this.loadout)); }
-    this.motor.teleport(point); this.life = (this.life || 0) + 1;
+    // v74a always back with his own guns, as on his own screen (Player.respawn): one picked up from the floor stayed on here, and the host went on
+    // firing it for him — he sprayed his rifle, single sniper shots counted
+    const queued = !!this.nextLoadout; if (queued) { this.loadout = this.nextLoadout; this.nextLoadout = null; }
+    const kit = loadoutDefs(this.game.mode, this.loadout); if (queued || kit.map((d) => d.id).join() !== this.arsenal.weapons.map((w) => w.def.id).join()) this.arsenal.rebuild(kit);
+    this.motor.teleport(point); this.eyeH = this.eyeHeight(); this.life = (this.life || 0) + 1;
     this.yaw = yaw; this.pitch = 0; this.aimPitch = 0; this.hp = 100; this.alive = true; this.spawnProtect = CFG.spawnProtect; this.carrying = false;
     this.slideT = 0; this.mantleT = 0; this.damageLog.clear(); this.game.refit(this);
     this.arsenal.resetLoadout();
     this.model.root.visible = true; this.model.head.visible = true; this.model.root.position.copy(this.motor.pos); if (this.tag) this.tag.visible = true;
+    if (this.game.net && this.game.net.onSpawn) this.game.net.onSpawn(this); // v73b
   }
   remove() {
     this.alive = false; this.removed = true; this.game.scene.remove(this.model.root);

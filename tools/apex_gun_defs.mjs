@@ -3,21 +3,21 @@
 //   node tools/apex_gun_defs.mjs
 import fs from 'node:fs';
 const D = JSON.parse(fs.readFileSync('docs/research/apex/weapons-full.json', 'utf8')).weapons;
-// data name prefix -> [gun id (model apex_<id>), APEX_WEAPONS key, 中文名, sound donor (an existing gun), fire: auto | semi | pump | bolt | burst-semi | burst-auto]
+// data name prefix -> [gun id (model apex_<id>), APEX_WEAPONS key, 中文名, sound donor (an existing SF2 gun of its kind; v74b eight of them were deleted in v67t), fire: auto | semi | pump | bolt | burst-semi | burst-auto]
 const G = [
   ['HAVOC', 'havoc', 'havoc', '哈沃克步槍', 'scarl', 'auto'], ['Hemlok', 'hemlok', 'hemlok', '赫姆洛克連發突擊步槍', 'm16a3', 'burst-semi'],
   ['Nemesis', 'nemesis', 'nemesis', '復仇女神連發突擊步槍', 'famas', 'burst-auto'], ['R-301', 'r301', 'r301', 'R-301 卡賓槍', 'm4a1', 'auto'],
-  ['VK-47', 'flatline', 'flatline', 'VK-47 平行步槍', 'ak47', 'auto'], ['Alternator', 'alternator', 'alternator', '轉換者衝鋒槍', 'ump45', 'auto'],
-  ['C.A.R.', 'car', 'car', 'C.A.R. 衝鋒槍', 'vector', 'auto'], ['Prowler', 'prowler', 'prowler', '獵兵連發衝鋒槍', 'p90', 'burst-semi'],
+  ['VK-47', 'flatline', 'flatline', 'VK-47 平行步槍', 'ak103', 'auto'], ['Alternator', 'alternator', 'alternator', '轉換者衝鋒槍', 'ump45', 'auto'],
+  ['C.A.R.', 'car', 'car', 'C.A.R. 衝鋒槍', 'mp7', 'auto'], ['Prowler', 'prowler', 'prowler', '獵兵連發衝鋒槍', 'p90', 'burst-semi'],
   ['R-99', 'r99', 'r99', 'R-99 衝鋒槍', 'mp5k', 'auto'], ['Volt', 'volt', 'volt', '電能衝鋒槍', 'mp7', 'auto'],
-  ['Devotion', 'devotion', 'devotion', '專注輕機槍', 'm249', 'auto'], ['L-STAR', 'lstar', 'lstar', 'L-STAR 能量機槍', 'negev', 'auto'],
-  ['M600', 'spitfire', 'spitfire', 'M600 噴火輕機槍', 'mg4', 'auto'], ['Rampage', 'rampage', 'rampage', '暴走輕機槍', 'pkm', 'auto'],
-  ['30-30', 'repeater', 'r3030', '30-30 連發步槍', 'kar98k', 'semi'], ['Bocek', 'bocek', 'bocek', '波塞克複合弓', 'usp', 'semi'],
-  ['G7', 'g7', 'g7', 'G7 偵查槍', 'svd', 'semi'], ['Triple Take', 'tripletake', 'tripletake', '三重式狙擊槍', 'sr25', 'semi'],
+  ['Devotion', 'devotion', 'devotion', '專注輕機槍', 'minimispw', 'auto'], ['L-STAR', 'lstar', 'lstar', 'L-STAR 能量機槍', 'ultimax', 'auto'],
+  ['M600', 'spitfire', 'spitfire', 'M600 噴火輕機槍', 'mg4', 'auto'], ['Rampage', 'rampage', 'rampage', '暴走輕機槍', 'fnmag', 'auto'],
+  ['30-30', 'repeater', 'r3030', '30-30 連發步槍', 'kar98k', 'semi'], ['Bocek', 'bocek', 'bocek', '波塞克複合弓', 'g36c_eo', 'semi'],
+  ['G7', 'g7', 'g7', 'G7 偵查槍', 'm14ebr', 'semi'], ['Triple Take', 'tripletake', 'tripletake', '三重式狙擊槍', 'sr25', 'semi'],
   ['Charge Rifle', 'chargerifle', 'chargerifle', '充能步槍', 'psg1', 'semi'], ['Kraber', 'kraber', 'kraber', '克雷貝爾 .50 狙擊槍', 'barrett', 'bolt'],
   ['Longbow', 'longbow', 'longbow', '長弓精確步槍', 'm40a1', 'semi'], ['Sentinel', 'sentinel', 'sentinel', '哨兵狙擊槍', 'awp', 'bolt'],
   ['EVA-8', 'eva8', 'eva8', 'EVA-8 自動霰彈槍', 'saiga12', 'auto'], ['Mastiff', 'mastiff', 'mastiff', '敖犬霰彈槍', 'benelli_m4', 'semi'],
-  ['Mozambique', 'mozambique', 'mozambique', '莫三比克霰彈槍', 'm1014', 'semi'], ['Peacekeeper', 'peacekeeper', 'peacekeeper', '和平捍衛者霰彈槍', 'remington870', 'pump'],
+  ['Mozambique', 'mozambique', 'mozambique', '莫三比克霰彈槍', 'benelli_m4', 'semi'], ['Peacekeeper', 'peacekeeper', 'peacekeeper', '和平捍衛者霰彈槍', 'remington870', 'pump'],
   ['P2020', 'p2020', 'p2020', 'P2020 手槍', 'p226', 'semi'], ['RE-45', 're45', 're45', 'RE-45 自動手槍', 'glock18', 'auto'],
   ['Wingman', 'wingman', 'wingman', '小幫手手槍', 'deagle', 'semi'],
 ];
@@ -84,7 +84,7 @@ const block = `// <apex-guns> v66w the Apex guns (tools/apex_gun_defs.mjs from d
 Object.assign(WEAPON_DATABASE, {
 ${out.join('\n')}
 });
-for (const s of Object.values(WEAPON_DATABASE)) if (s.apexDonor) { const d = WEAPON_DATABASE[s.apexDonor]; if (d) { s.sound = d.sound || s.apexDonor; s.sf2 = s.apexSnd || s.apexMech || d.sf2 || null; if (s.apexMech) s.sf2Shot = d.sf2 || ''; } } // (v67j sf2Shot: the shot's voice when the gun's own is not the fire one)
+for (const s of Object.values(WEAPON_DATABASE)) if (s.apexDonor) { const d = WEAPON_DATABASE[s.apexDonor] || {}; if (!d.name) console.error(s.name, 'has no sound donor:', s.apexDonor); s.sound = d.sound || s.apexDonor; s.sf2 = s.apexSnd || s.apexMech || d.sf2 || null; if (s.apexMech) s.sf2Shot = d.sf2 || ''; } // (v67j sf2Shot: the shot's voice when the gun's own is not the fire one) (v74b without a donor a gun was skipped here and fired without a sound, its own recordings included)
 Object.assign(SF2_WEIGHT, { ${weights.join(', ')} });
 // </apex-guns>`;
 const P = 'src/01_core.js'; let src = fs.readFileSync(P, 'utf8');

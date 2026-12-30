@@ -185,53 +185,73 @@ class NavGraph {
     return best;
   }
 
+  // v73a the links as flat arrays (a search walks up to ~70 000 of them), and the arrays every search uses, stamped with its number
+  _flat() {
+    const N = this.nodes.length, es = new Uint32Array(N + 1), et = [], ec = [];
+    this.nodes.forEach((n, i) => { for (const e of n.edges) { et.push(e.to); ec.push(e.cost); } es[i + 1] = et.length; });
+    return (this._F = { N, es, et: Uint32Array.from(et), ec: Float64Array.from(ec), gs: new Float32Array(N), came: new Int32Array(N), seen: new Uint32Array(N), done: new Uint32Array(N), nz: new Float64Array(N), hd: new Float64Array(N), zn: new Array(N).fill(null), run: 0, hf: new Float64Array(4096), hi: new Int32Array(4096) });
+  }
   // seed ≠ 0 → per-bot deterministic cost noise (1.0–1.8× per node), so different bots prefer different routes.
   // v68p avoid: [{ x, z, r2, k }] — a node within √r2 of a zone costs ×k (a team's recent death spots, a known camper)
-  findPath(from, to, seed = 0, avoid = null) {
-    const s = this.nearest(from), g = this.nearest(to);
-    const noise = seed ? (id) => { const x = Math.sin(id * 12.9898 + seed * 78.233) * 43758.5453; return 1 + 0.8 * (x - Math.floor(x)); } : null;
-    if (!s || !g) return [];
-    // v57: the search arrays are kept (the full Apex range has ~10⁵ nodes); a slot counts only when stamped with this search
-    const N = this.nodes.length;
-    if (!this._gs || this._gs.length !== N) { this._gs = new Float32Array(N); this._came = new Int32Array(N); this._seen = new Uint32Array(N); this._done = new Uint32Array(N); this._run = 0; }
-    const gs = this._gs, came = this._came, seen = this._seen, done = this._done, run = ++this._run;
-    const heap = []; // [f, id]
-    const push = (f, id) => { heap.push([f, id]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  // v73a the same search and the same answer without garbage: a node's noise, zones and distance to the goal are worked out once (they were
+  // for every link into it), the open list is a heap in two arrays (it was one array per entry) — Skull Town 5–8 ms → about 1
+  // lazy: only its first waypoints are pulled straight, the rest by more()
+  findPath(from, to, seed = 0, avoid = null, lazy = false) {
+    const s = this.nearest(from), g = this.nearest(to); if (!s || !g) return [];
+    const F = this._F && this._F.N === this.nodes.length ? this._F : this._flat(), { es, et, ec, gs, came, seen, done, nz, hd, zn } = F, nodes = this.nodes, run = ++F.run;
+    let { hf, hi } = F, hn = 0;
+    const push = (f, id) => { // sift up
+      if (hn === hf.length) { const a = new Float64Array(hn * 2), b = new Int32Array(hn * 2); a.set(hf); b.set(hi); F.hf = hf = a; F.hi = hi = b; }
+      let i = hn++; while (i > 0) { const p = (i - 1) >> 1; if (hf[p] <= f) break; hf[i] = hf[p]; hi[i] = hi[p]; i = p; } hf[i] = f; hi[i] = id;
+    };
     gs[s.id] = 0; came[s.id] = -1; seen[s.id] = run; push(s.p.distanceTo(g.p), s.id);
-    while (heap.length) {
-      const [, cur] = pop();
+    while (hn) {
+      const cur = hi[0], lf = hf[--hn], li = hi[hn]; // pop: the last entry sifts down from the top
+      if (hn) { let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i, mf = lf; if (l < hn && hf[l] < mf) { m = l; mf = hf[l]; } if (r < hn && hf[r] < mf) { m = r; mf = hf[r]; } if (m === i) break; hf[i] = mf; hi[i] = hi[m]; i = m; } hf[i] = lf; hi[i] = li; }
       if (done[cur] === run) continue;
       if (cur === g.id) break;
-      done[cur] = run;
-      for (const e of this.nodes[cur].edges) {
-        if (done[e.to] === run || !this.nodes[e.to].ok) continue;
-        let ec = noise ? e.cost * noise(e.to) : e.cost;
-        if (avoid) { const q = this.nodes[e.to].p; for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) ec *= z.k; }
-        const ng = gs[cur] + ec;
-        if (seen[e.to] !== run || ng < gs[e.to]) { seen[e.to] = run; gs[e.to] = ng; came[e.to] = cur; push(ng + this.nodes[e.to].p.distanceTo(g.p), e.to); }
+      done[cur] = run; const gc = gs[cur];
+      for (let k = es[cur], end = es[cur + 1]; k < end; k++) {
+        const e = et[k]; if (done[e] === run) continue;
+        const fresh = seen[e] !== run;
+        if (fresh) {
+          const n = nodes[e]; if (!n.ok) continue;
+          const q = n.p; hd[e] = q.distanceTo(g.p); zn[e] = null;
+          if (seed) { const x = Math.sin(e * 12.9898 + seed * 78.233) * 43758.5453; nz[e] = 1 + 0.8 * (x - Math.floor(x)); }
+          if (avoid) for (const z of avoid) if ((q.x - z.x) * (q.x - z.x) + (q.z - z.z) * (q.z - z.z) < z.r2) (zn[e] || (zn[e] = [])).push(z.k);
+        }
+        let c = seed ? ec[k] * nz[e] : ec[k]; if (zn[e]) for (const w of zn[e]) c *= w;
+        const ng = gc + c;
+        if (fresh || ng < gs[e]) { seen[e] = run; gs[e] = ng; came[e] = cur; push(ng + hd[e], e); }
       }
     }
     if (seen[g.id] !== run) return [];
     const path = [];
     for (let c = g.id; c !== -1; c = came[c]) path.push(this.nodes[c].p);
     path.reverse();
-    return this._smooth(path);
+    return this.more(this._smooth(path), lazy ? 3 : Infinity);
   }
 
+  // string-pulling: from each waypoint on to the furthest of the next 8 nodes that can be walked to in a straight line. v73a more(out, n): only
+  // until the path has n waypoints — a bot asks for the next ones as he walks (BotAI._follow). Each one is up to 7 walks of up to 20 m over
+  // the collision; all at once they were most of a 10–24 ms stop on Skull Town, and a bot rarely walks a path to its end before the next one
   _smooth(path) {
     if (path.length < 3) return path.slice();
-    const out = [path[0]]; let i = 0;
-    while (i < path.length - 1) {
-      let j = Math.min(path.length - 1, i + 8);
+    const out = [path[0]]; out.raw = path; out.at = 0; return out;
+  }
+  more(out, n = Infinity) {
+    const path = out.raw; if (!path) return out;
+    while (out.length < n && out.at < path.length - 1) {
+      const i = out.at; let j = Math.min(path.length - 1, i + 8);
       for (; j > i + 1; j--) {
         let terr = true; for (let k = i; k <= j; k++) if (!path[k].terr) { terr = false; break; }
         if (terr) { if (this.terrainLink(path[i], path[j])) break; continue; }
         let flat = true; for (let k = i; k < j; k++) if (Math.abs(path[k + 1].y - path[k].y) > 0.25) { flat = false; break; }
         if (flat && this.segmentWalkable(path[i], path[j])) break;
       }
-      out.push(path[j]); i = j;
+      out.push(path[j]); out.at = j;
     }
+    if (out.at >= path.length - 1) out.raw = null; // (all of it)
     return out;
   }
 

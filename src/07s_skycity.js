@@ -555,6 +555,8 @@ MAPS.push({
   look: { desat: 0.06, contrast: 1.04, pivot: 0.45, highlights: 1.06 },
   bounds: { minX: -36, maxX: 36, minZ: -24, maxZ: 24 },
   indoor: false, navLevels: [0], navStep: 1.5, viewMult: 1.2, radarRange: 40, killY: SKY.KILL_Y,
+  // v73b respawn points: 2 m off the roof's edge and not in its corners (no railings), never in a tram (the nav graph saw their floors where they park)
+  respawn: { keep: (p) => { const S = SKY, ex = Math.min(Math.abs(p.x) - S.X0, S.X1 - Math.abs(p.x)), ez = Math.min(p.z - S.Z0, S.Z1 - p.z); return Math.min(ex, ez) > 2 && Math.max(ex, ez) > 4.5; } },
   hdri: 'kloofendal_48d_partly_cloudy_puresky', hdriBackground: true, envIntensity: 0.75, sky: { turbidity: 3, rayleigh: 1.2, elevation: 40, azimuth: 200 },
   sun: { pos: [30, 55, 25], color: 0xfff4e6, intensity: 2.4, auto: true }, hemi: [0xeef2ff, 0xd8c8e0, 0.85], exposure: 0.8,
   fog: { color: 0xe6dcef, near: 140, far: 650 }, acoustics: 'outdoor', ambience: 'hill', shadowFollow: 0,

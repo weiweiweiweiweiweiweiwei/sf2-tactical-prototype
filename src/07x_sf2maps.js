@@ -522,7 +522,7 @@ function sf2TriMap(def) {
         if (K[i] === '0') return;
         const g = col.groundBelow(s.pos[0], s.pos[1] + 1.2, s.pos[2], 0.3, 3, 0);
         if (!g || !col.fits(s.pos[0], g.y + 0.05, s.pos[2], 0.3, 1.8)) return;
-        const p = new THREE.Vector3(s.pos[0], g.y, s.pos[2]); p.spawnYaw = s.yaw; out.push({ p, er: K[i] === '2' ? 25.4 : 15.24, t: -9 });
+        const p = new THREE.Vector3(s.pos[0], g.y, s.pos[2]); p.spawnYaw = s.yaw; out.push({ p, er: K[i] === '2' ? 25.4 : 15.24 });
       });
       return out.length ? out : null;
     },

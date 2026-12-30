@@ -72,6 +72,8 @@ function loadGunModels() {
   if (loadGunModels.p) return loadGunModels.p;
   return (loadGunModels.p = Promise.all([window.GUN_INDEX ? null : gunScript('assets/guns/index.js'), window.SF2_FX ? null : gunScript('assets/fx_sf2.js'), window.SF2_CAMO ? null : gunScript('assets/camo_sf2.js')]).then(() => {})); // (v64o SF2's weapon camos, v62m its muzzle-flash textures)
 }
+// v73a the armory's cards and the line icons, drawn once by tools/_gunpics.mjs (window.GUN_PICS = { cards, icons }: id → data URL); {} when the file is missing
+const loadGunPics = () => (window.GUN_PICS ? Promise.resolve() : gunScript('assets/guns/pics.js')).then(() => window.GUN_PICS || {});
 const gunGlbIds = (def) => { const I = window.GUN_INDEX || []; return [def.sf2Rig && def.sf2Rig + '_sf2_rig', def.sf2Rig && def.sf2Rig + '_sf2_ovl', def.model, def.id, def.id + '_sf2_rig', def.model + '_sf2_rig', def.model && def.model.replace(/_sf2$/, '') + '_sf2_rig', def.optic && 'apexopt_' + def.optic].filter((k, i, a) => k && a.indexOf(k) === i && I.includes(k)); };
 function gunModelReady(def) { return !!def && gunGlbIds(def).every((k) => GUN_LOAD.parsed.has(k)); }
 async function parseGunGlb(id) {
@@ -999,4 +1001,4 @@ class SoldierFactory {
   }
 }
 
-export { GunBuilder, SoldierFactory, TEAM_PALETTE, WeaponModels, camoMat, ensureGunModels, gunModelReady, loadGunModels };
+export { GunBuilder, SoldierFactory, TEAM_PALETTE, WeaponModels, camoMat, ensureGunModels, gunModelReady, loadGunModels, loadGunPics };

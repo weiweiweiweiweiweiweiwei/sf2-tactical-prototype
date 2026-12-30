@@ -144,13 +144,21 @@ function apexPropMat(arr, m) {
   return mt;
 }
 // the props of one group: every old batch (rec) keeps its bounding sphere and draw distance — culled on the camera of each render
-// as three culled its InstancedMesh, its instances shown or hidden together
+// as three culled its InstancedMesh. v73a and each instance on its own sphere: a batch is a square of the map, half its pieces are out of view
 const _apFr = new THREE.Frustum(), _apPM = new THREE.Matrix4();
 class ApexBatched extends THREE.BatchedMesh {
-  constructor(...a) { super(...a); this.recs = []; this.frustumCulled = false; this.perObjectFrustumCulled = false; this.sortObjects = false; }
+  constructor(...a) { super(...a); this.recs = []; this.sph = new Float32Array(a[0] * 4); this.frustumCulled = false; this.perObjectFrustumCulled = false; this.sortObjects = false; }
   onBeforeRender(r, scene, cam, geo, mat, grp) {
     _apFr.setFromProjectionMatrix(_apPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), r.coordinateSystem);
-    for (const q of this.recs) { const v = q.dv && _apFr.intersectsSphere(q.sphere); if (v !== q.on) { q.on = v; for (const id of q.ids) this.setVisibleAt(id, v); } }
+    const S = this.sph, P = _apFr.planes;
+    for (const q of this.recs) {
+      const v = q.dv && _apFr.intersectsSphere(q.sphere); if (!v && !q.on) continue; q.on = v;
+      for (const id of q.ids) {
+        let on = v; const k = id * 4, x = S[k], y = S[k + 1], z = S[k + 2], w = -S[k + 3];
+        for (let i = 0; on && i < 6; i++) { const n = P[i].normal; on = n.x * x + n.y * y + n.z * z + P[i].constant >= w; }
+        this.setVisibleAt(id, on);
+      }
+    }
     super.onBeforeRender(r, scene, cam, geo, mat, grp);
   }
 }
@@ -348,7 +356,7 @@ function apexTriMap(def) {
         for (const [pk, bt] of pairs) { const cg = apexPropGeo(bt.geo, bt.mat, bt.at); gid.set(pk, bm.addGeometry(cg)); cg.dispose(); }
         for (const bt of g.list) {
           const id0 = gid.get(bt.geo.uuid + '|' + bt.mat.uuid), gs = bt.geo.boundingSphere, q = { sphere: new THREE.Sphere().makeEmpty(), far: clamp(gs.radius * bt.matrices[0].getMaxScaleOnAxis() * 28, 38, 150), ids: [], dv: true, on: true };
-          bt.matrices.forEach((M, i) => { const id = bm.addInstance(id0); bm.setMatrixAt(id, M); bm.setColorAt(id, c.setScalar(lk(bt.light[i]))); q.ids.push(id); q.sphere.union(sph.copy(gs).applyMatrix4(M)); });
+          bt.matrices.forEach((M, i) => { const id = bm.addInstance(id0); bm.setMatrixAt(id, M); bm.setColorAt(id, c.setScalar(lk(bt.light[i]))); q.ids.push(id); q.sphere.union(sph.copy(gs).applyMatrix4(M)); bm.sph.set([sph.center.x, sph.center.y, sph.center.z, sph.radius + 0.01], id * 4); });
           bm.recs.push(q); recs.push(q);
         }
         bm.castShadow = false; bm.receiveShadow = true; b.scene.add(bm);

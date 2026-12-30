@@ -60,15 +60,17 @@ class PlayStats {
     this.matchEnd(null, false);
     const a = this.app, r = a.room, humans = r && r.members ? r.members.length : 1, c = m.config || {};
     this.mt0 = performance.now(); this.msid = this.sid;
+    this.had = this._tally(m.player); // v74c a friend who comes back into a match has his score back (v74a), and a row of its own for each time: this one counts from here
     this.mp = this._post('stats_match_start', { sid: this.sid, map: m.def.id, pm: c.pm || '', rule: m.rule, net: net ? 'guest' : humans > 1 ? 'host' : 'solo',
       humans, bots: m.combatants.filter((x) => x.isBot).length, diff: DIFFICULTY[c.difficulty] ? DIFFICULTY[c.difficulty].name : String(c.difficulty ?? '') });
   }
+  _tally(p) { return [p.kills, p.deaths, p.assists, p.score]; }
   // finished = the result screen (App.onMatchEnd); otherwise left early (App._teardownMatch, the tab closed)
   matchEnd(m, finished, keep = false) {
     if (!this.on || !this.mp) return;
-    const mp = this.mp, sid = this.msid, p = m && m.player; this.mp = null;
+    const mp = this.mp, sid = this.msid, p = m && m.player, [k, d, a, score] = p ? this._tally(p).map((x, i) => x - this.had[i]) : [null, null, null, null]; this.mp = null;
     const result = !finished ? 'quit' : !m.winner ? 'draw' : m.winner === p.team ? 'win' : 'lose';
-    const body = { sid, finished, result, dur: Math.round((performance.now() - this.mt0) / 1000), k: p ? p.kills : null, d: p ? p.deaths : null, a: p ? p.assists : null, score: p ? p.score : null };
+    const body = { sid, finished, result, dur: Math.round((performance.now() - this.mt0) / 1000), k, d, a, score };
     mp.then((mid) => { if (mid) this._post('stats_match_end', { ...body, mid }, keep); });
   }
 }

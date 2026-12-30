@@ -99,7 +99,7 @@ class RoomHost extends RoomSession {
     }
     if (d.k === 'rteam') { if (this.phase === 'room' && (d.team === 'alpha' || d.team === 'bravo') && m.team !== d.team && this.hasSlot(d.team)) { m.team = d.team; this._changed(); } }
     else if (d.k === 'rst') { if (Object.prototype.hasOwnProperty.call(ROOM_ST, d.st) && m.st !== d.st) { m.st = d.st; this._changed(); } }
-    else if (d.k === 'rleave') this._remove(from, '離開了房間');
+    else if (d.k === 'rleave') { if (this.link && this.link.onLeave) this.link.onLeave(from); this._remove(from, '離開了房間'); } // (v74a out of the match too: closing the page sends only this, App.netBoot)
   }
   _hello(from, d) {
     if (d.v !== NET_VERSION) { this.t.send(from, { k: 'rreject', why: '遊戲版本不同：請雙方都按 Ctrl+F5 重新整理頁面' }); return; }

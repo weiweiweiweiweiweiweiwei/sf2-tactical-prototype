@@ -2,15 +2,15 @@
 // hub → create room → friend joins by code → team switch / settings sync → both start together → back to the room
 // → second match → host leaves mid-match → drop-in → host leaves the room (friend takes it over) → the room goes public
 // → old host rejoins it from the hub's list
-// v68p: 建立房間 opens the mode select (SF2's create-room screen) first; every room is listed; the new host switches to a people-only
-// mode (團隊死鬥: no bots, empty slots), locks the room with 1234 → listed with 🔒, a wrong password is refused, the right one lets
+// v68p: 建立房間 opens the mode select (SF2's create-room screen) first; every room is listed; the new host switches to 團隊死鬥 and the
+// AI off (v68x: no bots, empty slots), locks the room with 1234 → listed with 🔒, a wrong password is refused, the right one lets
 // the old host in on the smaller team; a match there has no bots; unlock
-// node tools/_room.mjs [shots]   (shots → screenshots in tools/out/room_*.png)
+// node tools/_room.mjs [shots]   (shots → screenshots in tools/out/room_*.png)   SERVER=http://127.0.0.1:8787: another match server (server/, npm start) than the live one
 import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 const ROOT = process.cwd(), T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript' }, SHOTS = process.argv[2] === 'shots';
 const srv = http.createServer((q, s) => { const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!fs.existsSync(p) || fs.statSync(p).isDirectory()) { s.writeHead(404); s.end(); return; } s.writeHead(200, { 'Content-Type': T[path.extname(p)] || 'application/octet-stream' }); fs.createReadStream(p).pipe(s); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}/index.html`, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const base = `http://127.0.0.1:${srv.address().port}/index.html` + (process.env.SERVER ? '?server=' + encodeURIComponent(process.env.SERVER) : ''), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] });
 const mk = async () => (await b.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
 const H = await mk(), C = await mk(), errs = [];
@@ -32,7 +32,7 @@ await H.click('#hubCreate');
 ok(await wait(H, () => document.getElementById('hubModeModal').classList.contains('on'), null, 5000), 'create opens the mode select (選擇模式)');
 ok(await H.evaluate(() => document.querySelectorAll('#hmTabs button').length === 4 && [...document.querySelectorAll('#hmTabs button')].map((b) => b.textContent).join().includes('AI')), 'mode select: 經典 / 休閒 / AI / 所有 tabs');
 await H.evaluate(() => { [...document.querySelectorAll('#hmTabs button')].find((b) => b.dataset.t === 'classic').click(); }); await sleep(200);
-ok(await H.evaluate(() => [...document.querySelectorAll('#hmList button')].every((b) => !b.querySelector('em.ai'))), 'classic tab: people-only modes (no AI)');
+ok(await H.evaluate(() => { const l = [...document.querySelectorAll('#hmList button')]; return l.length > 1 && l.every((b) => b.querySelector('em.ai')); }), 'classic tab: its modes, each with 可加 AI (v68x)');
 await H.evaluate(() => { [...document.querySelectorAll('#hmTabs button')].find((b) => b.dataset.t === 'ai').click(); }); await sleep(200);
 await H.evaluate(() => { document.querySelector('#hmList button[data-k="ai_tdm"]').click(); }); await sleep(200);
 ok(await H.evaluate(() => document.getElementById('hmName').textContent === '虛擬對戰' && /可玩地圖 \d+ 張/.test(document.getElementById('hmMaps').textContent)), 'AI tab: 虛擬對戰 picked, its maps listed');
@@ -136,7 +136,8 @@ await shot(C, 'guest_took_over');
 const listed = await wait(H, (code) => !!document.querySelector(`#hubRooms button[data-code="${code}"]`), code, 20000);
 ok(listed, 'the room shows in the hub list (public by default)');
 await C.evaluate(() => document.querySelector('#ddRule .ddl button[data-v="tdm"]').click()); await sleep(500);
-ok(await C.evaluate(() => app.roomCfg().pm === 'tdm' && document.getElementById('lobby').classList.contains('pvp') && document.querySelectorAll('#lbListA li.empty, #lbListB li.empty').length > 0), 'host switched to 團隊死鬥: no bots, empty slots (空位)');
+await C.evaluate(() => document.querySelector('#ddDiff .ddl button[data-v="-1"]').click()); await sleep(500); // (v68x the AI switch: off = people only)
+ok(await C.evaluate(() => app.roomCfg().pm === 'tdm' && document.getElementById('lobby').classList.contains('pvp') && document.querySelectorAll('#lbListA li.empty, #lbListB li.empty').length > 0), 'host switched to 團隊死鬥 and the AI off: no bots, empty slots (空位)');
 await C.click('#lbLock'); await sleep(200); await C.fill('#lbPwIn', '1234'); await C.click('#lbPwSet'); await sleep(300);
 ok(await C.evaluate(() => app.room.pw === '1234' && document.getElementById('lbLock').textContent.includes('已上鎖')), 'host locked the room (🔒 已上鎖)');
 const lockedRow = await wait(H, (code) => { const b = document.querySelector(`#hubRooms button[data-code="${code}"]`); const row = b && b.closest('.room'); return !!(row && row.querySelector('.lock') && !row.querySelector('i.ai')); }, code, 20000);

@@ -55,7 +55,9 @@ class RoundsRule extends Rule {
   get roundBased() { return true; }
   check() {
     const m = this.m, a = m.aliveCount('alpha'), b = m.aliveCount('bravo');
-    if (!m.combatants.some((c) => c.team === 'alpha' && !c.removed) || !m.combatants.some((c) => c.team === 'bravo' && !c.removed)) return; // v68p a people-only room with one team empty: nobody to beat — the round waits (walk the map, wait for friends)
+    // v68p a people-only room with one team empty: nobody to beat — the round waits (walk the map, wait for friends). v74a Not while somebody lies dead: the last
+    // enemy has left, nothing ends this round any more, and only a new one brings him back (it was the time limit, 10 minutes)
+    if (!m.combatants.some((c) => c.team === 'alpha' && !c.removed) || !m.combatants.some((c) => c.team === 'bravo' && !c.removed)) { if (m.combatants.some((c) => !c.alive)) m.endRound(null, '沒有對手'); return; }
     if (a === 0 || b === 0) m.endRound(a === 0 && b === 0 ? null : a === 0 ? 'bravo' : 'alpha', a === 0 && b === 0 ? '雙方同歸於盡' : '全員殲滅');
   }
   timeUp() {
@@ -122,7 +124,7 @@ class RelicRule extends RoundsRule {
     if (this.carrier) this.carrier.carrying = false;
     this.state = 'dropped'; this.carrier = null; this.dropT = 25;
     this.pos.set(at.x, (g ? g.y : at.y) + 0.55, at.z);
-    this._sayDrop();
+    if (m.phase === 'live') this._sayDrop();
   }
   _sayDrop() { this.m.audio.objective('drop'); this.m.app.hud.announce('聖物掉落！', '防守方觸碰即可歸位 · 25 秒後自動歸位'); }
   _return(by) {
@@ -137,8 +139,8 @@ class RelicRule extends RoundsRule {
   // v29 online: where the relic is and who has it (the last defender to touch a dropped relic = who returned it)
   netState() { return { st: this.state, car: this.carrier ? this.carrier.netId : 0, p: v3arr(this.pos), dt: +this.dropT.toFixed(1), by: this.returnedBy || 0 }; }
   applyNet(s) {
-    const m = this.m, prev = this.state, st = ['home', 'carried', 'dropped', 'extracted'].includes(s.st) ? s.st : 'home';
-    const car = st === 'carried' ? m.net.byId(s.car | 0) : null;
+    const m = this.m, prev = this.state, car = s.st === 'carried' ? m.net.byId(s.car | 0) : null;
+    const st = s.st === 'carried' && !car ? 'dropped' : ['home', 'carried', 'dropped', 'extracted'].includes(s.st) ? s.st : 'home'; // (v74a carried by somebody who is gone: it lies there — 'carried' always has a carrier, all of this relies on it)
     if (this.carrier && this.carrier !== car) this.carrier.carrying = false;
     this.state = st; this.carrier = car; if (car) car.carrying = true;
     if (st !== 'carried' && Array.isArray(s.p)) this.pos.set(+s.p[0] || 0, +s.p[1] || 0, +s.p[2] || 0);
@@ -149,7 +151,7 @@ class RelicRule extends RoundsRule {
     else if (st === 'home' && prev !== 'extracted') this._sayReturn(s.by ? m.net.byId(s.by | 0) : null);
   }
   netTick(dt) { this._visuals(dt); }
-  onDeath(c) { if (this.carrier === c) this._drop(c.motor.pos.clone()); }
+  onDeath(c) { if (this.state === 'carried' && this.carrier === c) this._drop(c.motor.pos.clone()); }
   _visuals(dt) {
     const m = this.m, t = m.time;
     this.core.rotation.y += dt * 1.6; this.r1.rotation.z += dt * 1.1; this.r2.rotation.y += dt * 0.8;
