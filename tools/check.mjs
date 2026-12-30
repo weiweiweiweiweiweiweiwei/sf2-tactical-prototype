@@ -88,11 +88,12 @@ for (const map of MAPS) {
       const A = window.__audio0, nodesPerSec = A ? Math.round((window.app.audio.nodesMade - A.n) / ((performance.now() - A.t) / 1000)) : null;
       const frames = { p50: q(0.5), p95: q(0.95), p99: q(0.99), max: d.length ? +d[d.length - 1].toFixed(1) : 0, over33: d.filter((x) => x > 33.4).length, n: d.length };
       return { frames, prof: m.prof ? m.prof.snapshot() : {}, nodesPerSec, id: m.def.id, stats: window.__stats, debug: window.__debug || {}, kills: m.combatants.reduce((a, c) => a + c.kills, 0) + '/' + m.bots.length + 'bots', gpu: window.SF2.Settings.data.gpu,
-        calls, tris, staleNav: !!(m.builder.navCache && !m.nav.fromCache), noPic: Object.keys(window.SF2.WEAPON_DATABASE).filter((id) => !(window.GUN_PICS && window.GUN_PICS.cards[id] && window.GUN_PICS.icons[id])) };
+        calls, tris, staleNav: !!(m.builder.navCache && !m.nav.fromCache), noPic: Object.keys(window.SF2.WEAPON_DATABASE).filter((id) => !(window.GUN_PICS && window.GUN_PICS.cards[id] && window.GUN_PICS.icons[id])), mute: Object.values(window.SF2.WEAPON_DEFS).filter((d) => d.mag && !window.SF2.GUN_PROFILES[d.sound]).map((d) => d.id) };
     });
     // v73a two shipped files that go stale without a word: the game then works them out itself, slower
     if (r.staleNav) errors.push('assets/maps/<map>/nav.js is older than the nav / collision code: node tools/sf2_navbake.mjs (the load takes ~10 s longer)');
     if (r.noPic.length) errors.push('no picture in assets/guns/pics.js for ' + r.noPic.slice(0, 6).join(', ') + ': node tools/_gunpics.mjs');
+    if (r.mute.length) errors.push('no shot sound (GUN_PROFILES in src/02_audio.js) for ' + r.mute.slice(0, 8).join(', ')); // v74b eight Apex guns fired without one for five weeks
     if (SHOT) await page.waitForFunction(() => window.app.match.phase === 'live' && !document.querySelector('#freeze.on'), null, { timeout: 20000 }).then(() => page.waitForTimeout(600)).catch(() => {});
     if (SHOT) { fs.mkdirSync(path.join(ROOT, 'tools/out'), { recursive: true }); await page.screenshot({ path: path.join(ROOT, 'tools/out', `${r.id}${FILE === 'index.html' ? '' : '_' + path.basename(FILE, '.html').split('_')[0]}.png`) }); }
   } catch (e) { errors.push('check: ' + e.message); }
