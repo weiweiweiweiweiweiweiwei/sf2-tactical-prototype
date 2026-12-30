@@ -280,6 +280,7 @@ class App {
   onRoomChange(r) {
     if (r && this.room !== r) return;
     if (this.state === 'lobby' || this.state === 'countdown') this.refreshLobby();
+    if (r && r.role === 'guest' && r.phase === 'room' && this.netClient) this.netClient.over(); // v74a the match is over: he may not have been told (NetClient.over)
   }
   onRoomFail(r, why, pw = 0) {
     if (this.room !== r) return;
@@ -341,7 +342,7 @@ class App {
     if (m && m.running && !m.net && r && r.role === 'host' && r.online && m.phase !== 'over' && this.state !== 'returning') new NetHost(this, m, r.newLink());
   }
   abortNetMatch(why) {
-    this._teardownMatch();
+    this._teardownMatch(); this.audio.setAmbience('none'); // (v74a it also ends a match in play now, NetClient._refused)
     if (this.room) { this.room.status('room'); this.enterRoomScreen(); this.roomToast(why); } else this.netError(why);
   }
   // shared = someone else is in this match with you (then it never pauses, and a hidden tab keeps simulating it)

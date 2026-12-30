@@ -30,7 +30,7 @@ ok(await wait(H, () => app.match.effects.smokes.length === 1, null, 8000), 'smok
 ok(await wait(C, () => window.__fx.smoke === 1, null, 8000), 'smoke cloud on the friend (his own, just once)');
 
 // 3. a bot dies → its gun drops on both screens (same id)
-const drop = await H.evaluate(() => { const m = app.match, n = m.humans[0], bot = m.bots.find((x) => x.team === 'alpha'); bot.motor.teleport(n.motor.pos.clone().add(new SF2.THREE.Vector3(1.2, 0, 0))); bot.spawnProtect = 0; bot.setWeapon && bot.setWeapon('ak47'); m.applyDamage(bot, 999, 'chest', n, SF2.WEAPON_DEFS.m4a1, new SF2.THREE.Vector3(1, 0, 0), bot.motor.pos.clone()); const d = m.drops[m.drops.length - 1]; return d ? { id: d.id, gun: d.def.id } : null; });
+const drop = await H.evaluate(() => { const m = app.match, n = m.humans[0], bot = m.bots.find((x) => x.team === 'alpha'); bot.motor.teleport(n.motor.pos.clone().add(new SF2.THREE.Vector3(1.2, 0, 0))); bot.spawnProtect = 0; bot.setWeapon && bot.setWeapon('ak103'); m.applyDamage(bot, 999, 'chest', n, SF2.WEAPON_DEFS.m4a1, new SF2.THREE.Vector3(1, 0, 0), bot.motor.pos.clone()); const d = m.drops[m.drops.length - 1]; return d ? { id: d.id, gun: d.def.id } : null; });
 ok(!!drop && (await wait(C, (id) => app.match.drops.some((d) => d.id === id), drop && drop.id)), 'the bot\'s gun drops on the friend\'s screen too', JSON.stringify(drop));
 await sleep(3800); // settled: the host's pose updates (first 3 s) have arrived
 const at = { h: await H.evaluate((id) => { const b = app.match.drops.find((x) => x.id === id).body; return [b.position.x, b.position.z]; }, drop.id), c: await C.evaluate((id) => { const b = app.match.drops.find((x) => x.id === id).body; return [b.position.x, b.position.z]; }, drop.id) };

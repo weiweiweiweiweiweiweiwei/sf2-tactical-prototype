@@ -22596,8 +22596,7 @@ var Weapon = class _Weapon {
   aimRay() {
     const p = this.owner, local = this.local, yaw = local ? p.yaw + p.recoilYaw : p.yaw + (p.aimDY || 0), pitch = local ? p.pitch + p.recoilPitch + p.punch : p.pitch + (p.aimDP || 0);
     const cp = Math.cos(pitch), sp = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw), m = p.motor;
-    if (local) _Weapon._o.set(m.pos.x, m.pos.y + p.eyeH + m.stepOffset, m.pos.z);
-    else p.eyePos(_Weapon._o);
+    _Weapon._o.set(m.pos.x, m.pos.y + p.eyeH + m.stepOffset, m.pos.z);
     return { o: _Weapon._o, d: _Weapon._d.set(-sy * cp, sp, -cy * cp), r: _Weapon._r.set(cy, 0, -sy), u: _Weapon._u.set(sy * sp, cp, cy * sp) };
   }
   muzzleWorld(ray, ws) {
@@ -24130,6 +24129,7 @@ var Combatant = class {
     this.maxShield = 0;
     this.evo = 0;
     this.hurtT = -99;
+    this.spottedT = -10;
     this.kills = 0;
     this.deaths = 0;
     this.assists = 0;
@@ -24214,6 +24214,15 @@ var Human = class extends Combatant {
     this.stepDist = 0;
     this.sprinting = false;
     this.sprintBlock = 0;
+    this.eyeH = this.eyeHeight();
+  }
+  // v74a the height his shots start at (Weapon.aimRay) follows a crouch in about 0.15 s — on the fixed clock, so the host has a friend's at every command
+  // exactly where his own game has it. (The local player's shots started at his camera, always the SF2 soldier's 1.42 m; the host took eyeHeight() as it
+  // is: a friend's bullets left up to 26 cm off for a moment after a crouch, and 22 cm too high on the Apex maps, whose soldiers are 1.8 m tall. The
+  // camera stands at their eyes there now, 1.64 m, as v67n did for the SF2 soldiers.)
+  fixedUpdate(h, cmd) {
+    this._move(h, cmd);
+    this.eyeH = damp(this.eyeH, this.eyeHeight(), 16, h);
   }
   gear() {
     return this.game.weapons;
@@ -24259,7 +24268,7 @@ var Human = class extends Combatant {
     this._sfx("land", "concrete", 0.45);
     this.game.emitNoise(this.motor.pos, 10, this.team);
   }
-  fixedUpdate(h, cmd) {
+  _move(h, cmd) {
     const m = this.motor, P = CFG.player, g = this.game;
     if (!this.alive) {
       m.step(h, 0, 0, 0);
@@ -24382,7 +24391,7 @@ var Player = class extends Human {
     this.recoilTY = 0;
     this.recoilDecT = 0;
     this.shakes = [];
-    this.eyeH = CFG.player.eye;
+    this.camH = this.eyeH;
     this.streak = 0;
     this.multi = 0;
     this.lastKillT = -10;
@@ -24483,7 +24492,7 @@ var Player = class extends Human {
     this.punch += this.punchV * dt;
     this.fovPunch = damp(this.fovPunch, 0, 10, dt);
     for (let i = this.shakes.length - 1; i >= 0; i--) if ((this.shakes[i].t += dt) >= 1) this.shakes.splice(i, 1);
-    this.eyeH = damp(this.eyeH, this.motor.crouching ? CFG.player.crouchEye - (this.slideT > 0 ? 0.12 : 0) : CFG.player.eye, 16, dt);
+    if (this.alive) this.camH = damp(this.camH, this.eyeHeight(), 16, dt);
     this.slideK = damp(this.slideK, this.slideT > 0 ? 1 : 0, 10, dt);
     this.mantleK = damp(this.mantleK, this.mantleT > 0 ? 1 : 0, 18, dt);
     if (!this.alive) this.deathT += dt;
@@ -24492,7 +24501,7 @@ var Player = class extends Human {
     const m = this.motor, cam = this.game.camera;
     this.renderPos.lerpVectors(m.prevPos, m.pos, alpha);
     if (this.alive) {
-      cam.position.set(this.renderPos.x, this.renderPos.y + this.eyeH + m.stepOffset, this.renderPos.z);
+      cam.position.set(this.renderPos.x, this.renderPos.y + this.camH + m.stepOffset, this.renderPos.z);
       this.applyView();
       return;
     }
@@ -24509,7 +24518,7 @@ var Player = class extends Human {
       return;
     }
     const k = clamp(this.deathT / 0.6, 0, 1);
-    cam.position.set(this.renderPos.x, this.renderPos.y + lerp(this.eyeH, 0.4, k), this.renderPos.z);
+    cam.position.set(this.renderPos.x, this.renderPos.y + lerp(this.camH, 0.4, k), this.renderPos.z);
     if (this.killer && this.killer.alive) {
       const kp = this.killer.eyePos(TMP_V1), dx = kp.x - cam.position.x, dy = kp.y - cam.position.y, dz = kp.z - cam.position.z;
       const ty = Math.atan2(-dx, -dz), tp = Math.atan2(dy, Math.hypot(dx, dz));
@@ -24577,7 +24586,7 @@ var Player = class extends Human {
     this.hp = 100;
     this.alive = true;
     this.spawnProtect = CFG.spawnProtect;
-    this.eyeH = CFG.player.eye;
+    this.eyeH = this.camH = this.eyeHeight();
     this.killer = null;
     this.carrying = false;
     this.damageLog.clear();
@@ -26122,12 +26131,15 @@ var NetPlayer = class _NetPlayer extends Human {
     this.arsenal.trigger = false;
   }
   respawn(point, yaw) {
-    if (this.nextLoadout) {
+    const queued = !!this.nextLoadout;
+    if (queued) {
       this.loadout = this.nextLoadout;
       this.nextLoadout = null;
-      this.arsenal.rebuild(loadoutDefs(this.game.mode, this.loadout));
     }
+    const kit = loadoutDefs(this.game.mode, this.loadout);
+    if (queued || kit.map((d) => d.id).join() !== this.arsenal.weapons.map((w) => w.def.id).join()) this.arsenal.rebuild(kit);
     this.motor.teleport(point);
+    this.eyeH = this.eyeHeight();
     this.life = (this.life || 0) + 1;
     this.yaw = yaw;
     this.pitch = 0;
@@ -27978,7 +27990,10 @@ var RoundsRule = class extends Rule {
   }
   check() {
     const m = this.m, a = m.aliveCount("alpha"), b = m.aliveCount("bravo");
-    if (!m.combatants.some((c) => c.team === "alpha" && !c.removed) || !m.combatants.some((c) => c.team === "bravo" && !c.removed)) return;
+    if (!m.combatants.some((c) => c.team === "alpha" && !c.removed) || !m.combatants.some((c) => c.team === "bravo" && !c.removed)) {
+      if (m.combatants.some((c) => !c.alive)) m.endRound(null, "沒有對手");
+      return;
+    }
     if (a === 0 || b === 0) m.endRound(a === 0 && b === 0 ? null : a === 0 ? "bravo" : "alpha", a === 0 && b === 0 ? "雙方同歸於盡" : "全員殲滅");
   }
   timeUp() {
@@ -28086,7 +28101,7 @@ var RelicRule = class extends RoundsRule {
     this.carrier = null;
     this.dropT = 25;
     this.pos.set(at.x, (g ? g.y : at.y) + 0.55, at.z);
-    this._sayDrop();
+    if (m.phase === "live") this._sayDrop();
   }
   _sayDrop() {
     this.m.audio.objective("drop");
@@ -28112,8 +28127,8 @@ var RelicRule = class extends RoundsRule {
     return { st: this.state, car: this.carrier ? this.carrier.netId : 0, p: v3arr(this.pos), dt: +this.dropT.toFixed(1), by: this.returnedBy || 0 };
   }
   applyNet(s) {
-    const m = this.m, prev = this.state, st = ["home", "carried", "dropped", "extracted"].includes(s.st) ? s.st : "home";
-    const car = st === "carried" ? m.net.byId(s.car | 0) : null;
+    const m = this.m, prev = this.state, car = s.st === "carried" ? m.net.byId(s.car | 0) : null;
+    const st = s.st === "carried" && !car ? "dropped" : ["home", "carried", "dropped", "extracted"].includes(s.st) ? s.st : "home";
     if (this.carrier && this.carrier !== car) this.carrier.carrying = false;
     this.state = st;
     this.carrier = car;
@@ -28129,7 +28144,7 @@ var RelicRule = class extends RoundsRule {
     this._visuals(dt);
   }
   onDeath(c) {
-    if (this.carrier === c) this._drop(c.motor.pos.clone());
+    if (this.state === "carried" && this.carrier === c) this._drop(c.motor.pos.clone());
   }
   _visuals(dt) {
     const m = this.m, t = m.time;
@@ -29959,11 +29974,9 @@ var Match = class _Match {
     this.app.hud.killcam(false);
     this.app.hud.el.root.classList.remove("kcHide");
     this.playerModel.root.visible = false;
-    for (const b of this.bots) {
-      b.model.root.visible = b.alive;
-      if (b.alive) {
-        b.model.head.visible = true;
-      }
+    for (const c of this.combatants) if (c.model) {
+      c.model.root.visible = c.alive;
+      if (c.alive) c.model.head.visible = true;
     }
     for (const d of this.physics.dynamics) if (d.corpse && d.mesh) d.mesh.visible = true;
     const p = this.player;
@@ -30683,7 +30696,7 @@ var Match = class _Match {
       if (respawns) {
         hud.setDeathTimer(`RESPAWN IN ${Math.max(0, p.respawnT).toFixed(1)}s${this.nextSpawnLoadoutIndex !== null ? `  ·  下次配裝 ${LOADOUT_KEYS[this.nextSpawnLoadoutIndex]}` : ""}`);
       } else {
-        if (p.spectating && !p.spectating.alive) this.nextSpectate();
+        if (!p.spectating || !p.spectating.alive) this.nextSpectate();
         if (p.deathT > 1.6) {
           hud.showDeath(false);
           hud.spectate(p.spectating ? `觀戰中：${p.spectating.name} · 左鍵切換隊友 · 等待下一回合` : "全隊陣亡 · 等待下一回合");
@@ -30796,7 +30809,7 @@ var Match = class _Match {
 };
 
 // src/18_net.js
-var NET_VERSION = 34;
+var NET_VERSION = 35;
 var NET_PHASES = ["loading", "freeze", "live", "roundEnd", "over"];
 var NET_SNAP_HZ = 30;
 var NET_CMD_EVERY = 1;
@@ -31021,6 +31034,10 @@ function netEntity(m, c) {
   };
 }
 __name(netEntity, "netEntity");
+var tally = /* @__PURE__ */ __name((c) => [c.kills, c.deaths, c.assists, c.score, c.headshots], "tally");
+var setTally = /* @__PURE__ */ __name((c, s) => {
+  if (Array.isArray(s)) [c.kills, c.deaths, c.assists, c.score, c.headshots] = [0, 1, 2, 3, 4].map((i) => s[i] | 0);
+}, "setTally");
 var NetHost = class {
   static {
     __name(this, "NetHost");
@@ -31040,19 +31057,19 @@ var NetHost = class {
     transport.onMessage = (from, d) => this._msg(from, d);
     transport.onLeave = (peer) => this._drop(peer, "離開了房間");
     this.onRoster = null;
+    this.id = Math.random().toString(36).slice(2, 10);
+    this.past = /* @__PURE__ */ new Map();
+    this.told = /* @__PURE__ */ new Map();
     match.player.name = app.netOpts && app.netOpts.name || Settings.data.nick || "房主";
     transport.send("*", { k: "host", v: NET_VERSION, room: transport.room });
   }
   _msg(from, d) {
     if (d instanceof ArrayBuffer) {
       const np = this.peers.get(from);
-      if (np && new DataView(d).getUint8(0) === NetCodec.CMD) {
+      if (!np) this._stranger(from);
+      else if (new DataView(d).getUint8(0) === NetCodec.CMD) {
         np.pushCmds(NetCodec.decodeCmds(d));
         np.heardT = this.m.time;
-        if (!np.gotDrops) {
-          np.gotDrops = true;
-          for (const g of this.m.drops) this.t.send(from, { k: "drop", id: g.id, w: NET_WI[g.def.id] ?? 0, a: g.ammo, r: g.reserve, p: v3arr(g.body.position), v: [0, 0, 0] });
-        }
       }
       return;
     }
@@ -31067,7 +31084,30 @@ var NetHost = class {
       this.t.send(from, { k: "pong", t: d.t });
       const np = this.peers.get(from);
       if (np) np.heardT = this.m.time;
+      else this._stranger(from);
+    } else if (d.k === "here") this._here(from);
+  }
+  _everybodyBut(np) {
+    return this.m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x));
+  }
+  // v74a his game is built now. While it was, he took in nothing but the welcome (NetClient._msg): who has come and gone since — the slower his computer,
+  // the more he never saw: no soldier, no name, not on the radar, all match long — and (v30) the guns on the ground
+  _here(from) {
+    const np = this.peers.get(from), m = this.m;
+    if (!np) {
+      this._stranger(from);
+      return;
     }
+    np.heardT = m.time;
+    this.t.send(from, { k: "roster", all: this._everybodyBut(np) });
+    for (const g of m.drops) this.t.send(from, { k: "drop", id: g.id, w: NET_WI[g.def.id] ?? 0, a: g.ammo, r: g.reserve, p: v3arr(g.body.position), v: [0, 0, 0] });
+  }
+  // v74a somebody plays on whose soldier is gone (dropped after 10 s of silence, frame()): he is told, once a second at most, and comes in again
+  _stranger(from) {
+    const t = performance.now();
+    if (t - (this.told.get(from) ?? -1e4) < 1e3) return;
+    this.told.set(from, t);
+    this.t.send(from, { k: "gone" });
   }
   get players() {
     return 1 + this.peers.size;
@@ -31088,9 +31128,14 @@ var NetHost = class {
         return;
       }
       const team = d.team === "alpha" || d.team === "bravo" ? d.team : this._balance();
-      const bot = m.bots.filter((b) => b.team === team).pop();
+      const full = m.combatants.filter((c2) => c2.team === team).length >= (team === "alpha" ? m.config.allies : m.config.enemies);
+      const bot = full && m.bots.filter((b) => b.team === team).pop();
       if (bot) this._removeBot(bot);
-      const np2 = new NetPlayer(m, team, safeName(d.name, "Friend"), from, d);
+      const np2 = new NetPlayer(m, team, safeName(d.name, "Friend"), from, d), was = this.past.get(from);
+      if (was) {
+        setTally(np2, was.s);
+        np2.evo = was.evo;
+      }
       np2.netId = ++m.netSeq;
       np2.heardT = m.time;
       m.humans.push(np2);
@@ -31098,34 +31143,45 @@ var NetHost = class {
       this.peers.set(from, np2);
       const sp = m.pickSpawn(team, [], false);
       np2.respawn(sp, sp.spawnYaw ?? m.spawns[team].yaw);
+      if (was && was.out === m.round && m.phase === "live") {
+        np2.alive = false;
+        np2.hp = 0;
+        np2.model.root.visible = false;
+        if (np2.tag) np2.tag.visible = false;
+      }
       m.applyEnvIntensity();
       for (const [peer] of this.peers) if (peer !== from) this.t.send(peer, { k: "roster", add: this._info(np2) });
-      this.app.hud.toast(`${np2.name} 加入了對戰（${team === "alpha" ? "藍隊" : "紅隊"}）`);
+      this.app.hud.toast(`${np2.name} ${was ? "回到了對戰" : "加入了對戰"}（${team === "alpha" ? "藍隊" : "紅隊"}）`);
       if (this.onRoster) this.onRoster();
     }
     const np = this.peers.get(from), c = m.config;
+    np.heardT = m.time;
     this.t.send(from, {
       k: "welcome",
       v: NET_VERSION,
+      match: this.id,
       you: np.netId,
       team: np.team,
       name: np.name,
       life: np.life,
       pos: v3arr(np.motor.pos),
       yaw: np.yaw,
+      s: tally(np),
+      out: !np.alive,
       cfg: { map: c.map, mode: c.mode, pm: c.pm, rule: c.rule, ruleCfg: c.ruleCfg, difficulty: c.difficulty, allies: c.allies, enemies: c.enemies, opts: c.opts },
       // v58: room options too (damage model, ff, pickup)
-      roster: m.combatants.filter((x) => x !== np && !x.removed).map((x) => this._info(x)),
+      roster: this._everybodyBut(np),
       phase: m.phase,
       time: m.time
     });
   }
   _info(c) {
     const def = c.isPlayer ? this.m.weapons.current.def : c.def;
-    return { id: c.netId, team: c.team, name: c.name, kind: c.isBot ? "bot" : "human", w: NET_WI[def.id] ?? 0 };
+    return { id: c.netId, team: c.team, name: c.name, kind: c.isBot ? "bot" : "human", w: NET_WI[def.id] ?? 0, s: tally(c) };
   }
   _removeBot(b) {
     const m = this.m;
+    m.rules.onDeath(b);
     b.removed = true;
     b.alive = false;
     b.respawnT = Infinity;
@@ -31139,6 +31195,8 @@ var NetHost = class {
   _drop(peer, why) {
     const np = this.peers.get(peer), m = this.m;
     if (!np) return;
+    this.past.set(peer, { s: tally(np), evo: np.evo, out: m.rules.roundBased && !np.alive ? m.round : -1 });
+    m.rules.onDeath(np);
     this.peers.delete(peer);
     np.remove();
     m.humans.splice(m.humans.indexOf(np), 1);
@@ -31146,6 +31204,7 @@ var NetHost = class {
     for (const [p] of this.peers) this.t.send(p, { k: "roster", remove: np.netId });
     if (m.phase !== "over") this.app.hud.toast(`${np.name} ${why}`);
     if (this.onRoster) this.onRoster();
+    m.checkEnd();
   }
   // fixed step: remote humans run their next commands
   step(h) {
@@ -31345,21 +31404,54 @@ var NetClient = class {
     transport.onMessage = (from, d) => this._msg(from, d);
     transport.onLeave = () => this._hostLost();
   }
-  _hostLost() {
-    if (this.m && this.ready && this.m.phase !== "over") {
-      this.m.app.hud.toast("與房主的連線中斷");
+  _hostLost(why = "與房主的連線中斷") {
+    if (this.m && this.m.phase !== "over") {
+      this.m.app.hud.toast(why);
       this.m.winner = null;
       this.m.phase = "live";
       this.m.endMatch(null);
-    } else {
-      this._welcomed({ reject: "與房主的連線中斷" });
-      if (!this.m && !this.opts.room) this.app.netError("與房主的連線中斷");
+    } else if (!this.lost) {
+      const no = this.lost = { reject: why };
+      this._welcomed(no);
+      this.welcomed = Promise.resolve(no);
+      if (!this.m && !this.opts.room) this.app.netError(why);
     }
+    clearInterval(this.joinTimer);
+    clearInterval(this.keepTimer);
+    clearTimeout(this.giveUp);
+  }
+  // the host will not have us (any more)
+  _refused(why) {
+    if (this.m && this.opts.room) this.app.abortNetMatch(why);
+    else this._hostLost(why);
+  }
+  // the room says the match is over (App.onRoomChange), and we never heard so: taken out of it before, or still loading
+  over() {
+    if (!this.m || this.m.phase !== "over") this._refused("這場對戰已經結束");
+  }
+  _join(to = "*") {
+    this.t.send(to, { k: "join", v: NET_VERSION, name: this.opts.name, team: this.match ? this.team : this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() });
+  }
+  // v74a the host has taken our soldier out (NetHost._stranger): he heard nothing of us for 10 s — the browser's "leave this page?" was open (Ctrl+W: crouch
+  // and forward), the computer slept, the map took long to build. Everybody stood still then and no shot did anything, without a word, until he left
+  // and joined again himself. In again at once: same match, same team, same score
+  _again() {
+    if (this.m && this.m.phase === "over") return;
+    this.hostId = null;
+    this.ready = false;
+    this.welcomed = new Promise((res) => {
+      this._welcomed = res;
+    });
+    if (this.m) {
+      this.m.app.hud.toast("連線停頓太久，正在重新加入…");
+      clearTimeout(this.giveUp);
+      this.giveUp = setTimeout(() => this._refused("房主沒有回應"), 15e3);
+    }
+    this._join();
   }
   start() {
     const join = /* @__PURE__ */ __name(() => {
-      if (this.hostId) return;
-      this.t.send("*", { k: "join", v: NET_VERSION, name: this.opts.name, team: this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() });
+      if (!this.hostId) this._join();
     }, "join");
     join();
     this.joinTimer = setInterval(join, 1e3);
@@ -31368,7 +31460,7 @@ var NetClient = class {
     }, 2e3);
   }
   _loadout() {
-    const LO = activeLoadouts(), l = LO[Settings.data.lobby.loadout | 0] || LO[0];
+    const LO = activeLoadouts(), m = this.m, l = LO[this.lo = m ? m.nextSpawnLoadoutIndex ?? m.loadoutIndex : Settings.data.lobby.loadout | 0] || LO[0];
     return { loadout: { primary: l.primary, secondary: l.secondary } };
   }
   _msg(from, d) {
@@ -31376,11 +31468,18 @@ var NetClient = class {
       if (this.ready && from === this.hostId && new DataView(d).getUint8(0) === NetCodec.SNAP) this._snap(NetCodec.decodeSnap(d));
       return;
     }
-    if (!d || typeof d !== "object") return;
+    if (!d || typeof d !== "object" || this.lost) return;
     if (d.k === "welcome") {
-      if (this.hostId) return;
+      if (this.hostId && (from !== this.hostId || d.match !== this.match || d.you === this.welcome.you)) return;
+      if (this.match && this.match !== d.match) {
+        this.t.send(from, { k: "leave" });
+        this._refused("房主已經開了新的對戰");
+        return;
+      }
       this.hostId = from;
+      this.match = d.match;
       clearInterval(this.joinTimer);
+      clearTimeout(this.giveUp);
       this.welcome = d;
       this.team = d.team;
       if (!this.cfg) {
@@ -31388,16 +31487,22 @@ var NetClient = class {
         this.app.startNetMatch(this);
       }
       this._welcomed(d);
+      if (this.m) {
+        this.attach(this.m);
+        this.m.app.hud.toast("已重新加入對戰");
+      }
       return;
     }
     if (d.k === "reject") {
-      clearInterval(this.joinTimer);
-      this._welcomed({ reject: d.why });
-      if (!this.opts.room) this.app.netError(d.why);
+      if (!this.hostId) this._refused(d.why);
       return;
     }
     if (d.k === "host" && !this.hostId) {
-      this.t.send(from, { k: "join", v: NET_VERSION, name: this.opts.name, team: this.opts.team, hipMode: Settings.data.hipMode, ...this._loadout() });
+      this._join(from);
+      return;
+    }
+    if (d.k === "gone") {
+      if (from === this.hostId) this._again();
       return;
     }
     if (from !== this.hostId || !this.ready) return;
@@ -31434,6 +31539,7 @@ var NetClient = class {
       m.app.post.flash(d.s, 0.6 + 4.2 * d.s);
       m.audio.deafen(d.s * 0.9, 1 + 3 * d.s);
     } else if (d.k === "roster") {
+      if (Array.isArray(d.all)) this._everybody(d.all);
       if (d.add) this._ghost(d.add);
       if (d.remove) this._unghost(d.remove);
     } else if (d.k === "round") {
@@ -31464,28 +31570,64 @@ var NetClient = class {
     }
   }
   // the match is built: create every other soldier as a ghost and drop our soldier where the host spawned it
+  // (v74a or we are in it again: what is left of the time before goes, as at the start of a round — a countdown or a round's banner still up would stay up)
   attach(m) {
+    const again = this.m === m, w = this.welcome, p = m.player, picked = m.nextSpawnLoadoutIndex;
     this.m = m;
-    const w = this.welcome;
-    for (const info of w.roster) this._ghost(info);
-    m.player.team = w.team === "bravo" ? "bravo" : "alpha";
-    m.player.netId = w.you;
-    m.player.life = w.life;
-    m.phase = w.phase === "live" ? "live" : "freeze";
+    if (again) {
+      m.clientRoundStart(m.round);
+      m.app.hud.freeze(false);
+      m.nextSpawnLoadoutIndex = this.lo;
+    }
+    this.lastTick = 0;
+    this.hostClock = null;
+    this.lastSnapAt = 0;
+    this.facing = null;
+    this.sent.length = 0;
+    this.shotQ.length = 0;
+    this.hist.fill(void 0);
+    this.shotSeen.fill(void 0);
+    p.team = w.team === "bravo" ? "bravo" : "alpha";
+    p.netId = w.you;
+    p.life = w.life;
+    this._everybody(w.roster);
+    for (const g of this.ghosts.values()) g.buf.length = 0;
+    m.phase = w.phase === "live" || w.phase === "roundEnd" ? w.phase : "freeze";
     m.freezeT = 0;
-    m.player.respawn(new THREE.Vector3(...w.pos), w.yaw);
-    m.player.life = w.life;
-    m.player.spawnProtect = CFG.spawnProtect;
+    p.respawn(new THREE.Vector3(...w.pos), w.yaw);
+    p.life = w.life;
+    p.spawnProtect = CFG.spawnProtect;
+    setTally(p, w.s);
+    if (w.out) {
+      p.alive = false;
+      p.hp = 0;
+      p.deathT = 9;
+    }
     this.ready = true;
     clearInterval(this.keepTimer);
-    this._unload = () => this.t.send(this.hostId, { k: "leave" });
-    addEventListener("beforeunload", this._unload);
+    this.t.send(this.hostId, { k: "here" });
+    if (again && picked !== null && picked !== this.lo) {
+      m.nextSpawnLoadoutIndex = picked;
+      this.queueLoadout(activeLoadouts(m.gunSet)[picked]);
+    }
+    if (!this._unload) {
+      this._unload = () => this.t.send(this.hostId, { k: "leave" });
+      addEventListener("pagehide", this._unload);
+    }
   }
   _ghost(info) {
-    if (this.ghosts.has(info.id) || !this.m) return;
-    const g = new Ghost(this.m, info);
-    this.ghosts.set(info.id, g);
-    this.m.combatants.push(g);
+    if (!this.m) return;
+    let g = this.ghosts.get(info.id);
+    if (!g) {
+      g = new Ghost(this.m, info);
+      this.ghosts.set(info.id, g);
+      this.m.combatants.push(g);
+    }
+    setTally(g, info.s);
+  }
+  _everybody(list) {
+    for (const id of [...this.ghosts.keys()]) if (!list.some((x) => x.id === id)) this._unghost(id);
+    for (const x of list) this._ghost(x);
   }
   _unghost(id) {
     const g = this.ghosts.get(id);
@@ -31501,6 +31643,7 @@ var NetClient = class {
   }
   // after each local fixed step: remember where prediction put us for this command, send commands at 60 Hz
   afterLocalStep(cmd) {
+    if (!this.ready) return;
     cmd.vt = this.hostClock === null ? 0 : this.hostClock - this.interp;
     const p = this.m.player.motor.pos;
     this.hist[cmd.seq & 255] = { seq: cmd.seq, x: p.x, y: p.y, z: p.z };
@@ -31632,9 +31775,10 @@ var NetClient = class {
     if (this.hostId) this.t.send(this.hostId, { k: "leave" });
     clearInterval(this.joinTimer);
     clearInterval(this.keepTimer);
+    clearTimeout(this.giveUp);
     this.t.close();
     if (this.m && this.m.net === this) this.m.net = null;
-    if (this._unload) removeEventListener("beforeunload", this._unload);
+    if (this._unload) removeEventListener("pagehide", this._unload);
     this._welcomed({ reject: "已離開" });
   }
 };
@@ -32409,7 +32553,10 @@ var RoomHost = class extends RoomSession {
         m.st = d.st;
         this._changed();
       }
-    } else if (d.k === "rleave") this._remove(from, "離開了房間");
+    } else if (d.k === "rleave") {
+      if (this.link && this.link.onLeave) this.link.onLeave(from);
+      this._remove(from, "離開了房間");
+    }
   }
   _hello(from, d) {
     if (d.v !== NET_VERSION) {
@@ -33676,6 +33823,7 @@ var App = class {
   onRoomChange(r) {
     if (r && this.room !== r) return;
     if (this.state === "lobby" || this.state === "countdown") this.refreshLobby();
+    if (r && r.role === "guest" && r.phase === "room" && this.netClient) this.netClient.over();
   }
   onRoomFail(r, why, pw = 0) {
     if (this.room !== r) return;
@@ -33789,6 +33937,7 @@ var App = class {
   }
   abortNetMatch(why) {
     this._teardownMatch();
+    this.audio.setAmbience("none");
     if (this.room) {
       this.room.status("room");
       this.enterRoomScreen();

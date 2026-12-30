@@ -37,6 +37,7 @@ class Combatant {
       stepHeight: game.def.traversal ? APEX_STEP : undefined, gravity: L ? L.gravity : undefined, jumpVel: L ? L.jumpVel : undefined, climbSpeed: L ? L.climbSpeed : undefined });
     this.alive = true; this.hp = 100; this.spawnProtect = 0; this.respawnT = 0; this.yaw = 0;
     this.helmet = true; this.shield = 0; this.maxShield = 0; this.evo = 0; this.hurtT = -99; // v58 damage models (Match.refit)
+    this.spottedT = -10; // (v74a only bots had one: online the radar showed every enemy nobody had seen yet, through walls — and again whenever somebody came in)
     this.kills = 0; this.deaths = 0; this.assists = 0; this.score = 0; this.headshots = 0;
     this.damageLog = new Map(); this.lastPart = 'chest'; this.holdE = false; this.carrying = false;
     this.hitboxes = ['head', 'chest', 'stomach', 'thigh', 'shin', 'foot'].map((part) => ({ part, min: new THREE.Vector3(), max: new THREE.Vector3() }));
@@ -79,7 +80,13 @@ class Human extends Combatant {
     this.mantleT = 0; this.mantleK = 0; this.mFrom = new THREE.Vector3(); this.mTo = new THREE.Vector3(); // v15 mantle
     this.punch = 0; this.punchV = 0; this.fovPunch = 0;
     this.stepDist = 0; this.sprinting = false; this.sprintBlock = 0;
+    this.eyeH = this.eyeHeight(); // the eyes over the feet, where his shots start
   }
+  // v74a the height his shots start at (Weapon.aimRay) follows a crouch in about 0.15 s — on the fixed clock, so the host has a friend's at every command
+  // exactly where his own game has it. (The local player's shots started at his camera, always the SF2 soldier's 1.42 m; the host took eyeHeight() as it
+  // is: a friend's bullets left up to 26 cm off for a moment after a crouch, and 22 cm too high on the Apex maps, whose soldiers are 1.8 m tall. The
+  // camera stands at their eyes there now, 1.64 m, as v67n did for the SF2 soldiers.)
+  fixedUpdate(h, cmd) { this._move(h, cmd); this.eyeH = damp(this.eyeH, this.eyeHeight(), 16, h); }
   gear() { return this.game.weapons; } // the arsenal whose current weapon sets the move speed (NetPlayer: its own)
   _sfx(kind, surface, loud, dash = false) { const a = this.game.audio; if (kind === 'step') a.footstep(null, surface, loud, { dash }); else a.land(null, surface, loud); }
 
@@ -110,7 +117,7 @@ class Human extends Combatant {
     this._sfx('land', 'concrete', 0.45); this.game.emitNoise(this.motor.pos, 10, this.team);
   }
 
-  fixedUpdate(h, cmd) {
+  _move(h, cmd) {
     const m = this.motor, P = CFG.player, g = this.game;
     if (!this.alive) { m.step(h, 0, 0, 0); this.holdE = false; return; }
     const frozen = !g.canMove(), btn = frozen ? 0 : cmd.btn;
@@ -190,7 +197,7 @@ class Player extends Human {
   constructor(game) {
     super(game, 'alpha', 'YOU', true);
     this.recoilPitch = 0; this.recoilYaw = 0; this.recoilHold = 0; this.recoilTP = 0; this.recoilTY = 0; this.recoilDecT = 0; this.shakes = [];
-    this.eyeH = CFG.player.eye;
+    this.camH = this.eyeH; // the camera's height over the feet: the same, but eased with every drawn frame
     this.streak = 0; this.multi = 0; this.lastKillT = -10; this.killer = null; this.spectating = null; this.deathT = 0;
     this.renderPos = new THREE.Vector3();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -246,7 +253,7 @@ class Player extends Human {
     this.punchV += (-this.punch * 160 - this.punchV * 16) * dt; this.punch += this.punchV * dt;
     this.fovPunch = damp(this.fovPunch, 0, 10, dt);
     for (let i = this.shakes.length - 1; i >= 0; i--) if ((this.shakes[i].t += dt) >= 1) this.shakes.splice(i, 1);
-    this.eyeH = damp(this.eyeH, this.motor.crouching ? CFG.player.crouchEye - (this.slideT > 0 ? 0.12 : 0) : CFG.player.eye, 16, dt);
+    if (this.alive) this.camH = damp(this.camH, this.eyeHeight(), 16, dt); // (v74a a dead soldier's camera only falls: it rose first, he "stands up" when he dies)
     this.slideK = damp(this.slideK, this.slideT > 0 ? 1 : 0, 10, dt);
     this.mantleK = damp(this.mantleK, this.mantleT > 0 ? 1 : 0, 18, dt);
     if (!this.alive) this.deathT += dt;
@@ -256,7 +263,7 @@ class Player extends Human {
     const m = this.motor, cam = this.game.camera;
     this.renderPos.lerpVectors(m.prevPos, m.pos, alpha);
     if (this.alive) {
-      cam.position.set(this.renderPos.x, this.renderPos.y + this.eyeH + m.stepOffset, this.renderPos.z);
+      cam.position.set(this.renderPos.x, this.renderPos.y + this.camH + m.stepOffset, this.renderPos.z);
       this.applyView(); return;
     }
     const spec = this.spectating;
@@ -268,7 +275,7 @@ class Player extends Human {
       return;
     }
     const k = clamp(this.deathT / 0.6, 0, 1);
-    cam.position.set(this.renderPos.x, this.renderPos.y + lerp(this.eyeH, 0.4, k), this.renderPos.z);
+    cam.position.set(this.renderPos.x, this.renderPos.y + lerp(this.camH, 0.4, k), this.renderPos.z);
     if (this.killer && this.killer.alive) {
       const kp = this.killer.eyePos(TMP_V1), dx = kp.x - cam.position.x, dy = kp.y - cam.position.y, dz = kp.z - cam.position.z;
       const ty = Math.atan2(-dx, -dz), tp = Math.atan2(dy, Math.hypot(dx, dz));
@@ -308,7 +315,7 @@ class Player extends Human {
     this.setSpectate(null);
     this.motor.teleport(point); this.life = (this.life || 0) + 1;
     this.yaw = yaw; this.pitch = 0; this.resetRecoil(); this.punch = 0; this.punchV = 0; this.shakes.length = 0; this.slideT = 0; this.slideK = 0; this.mantleT = 0; this.mantleK = 0;
-    this.hp = 100; this.alive = true; this.spawnProtect = CFG.spawnProtect; this.eyeH = CFG.player.eye; this.killer = null; this.carrying = false;
+    this.hp = 100; this.alive = true; this.spawnProtect = CFG.spawnProtect; this.eyeH = this.camH = this.eyeHeight(); this.killer = null; this.carrying = false;
     this.damageLog.clear(); g.refit(this);
     this.game.weapons.resetLoadout(); this.game.app.hud.setWeapon(this.game.weapons);
   }

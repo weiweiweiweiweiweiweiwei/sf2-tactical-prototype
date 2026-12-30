@@ -133,7 +133,7 @@ class Weapon {
   aimRay() {
     const p = this.owner, local = this.local, yaw = local ? p.yaw + p.recoilYaw : p.yaw + (p.aimDY || 0), pitch = local ? p.pitch + p.recoilPitch + p.punch : p.pitch + (p.aimDP || 0);
     const cp = Math.cos(pitch), sp = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw), m = p.motor;
-    if (local) Weapon._o.set(m.pos.x, m.pos.y + p.eyeH + m.stepOffset, m.pos.z); else p.eyePos(Weapon._o);
+    Weapon._o.set(m.pos.x, m.pos.y + p.eyeH + m.stepOffset, m.pos.z);
     return { o: Weapon._o, d: Weapon._d.set(-sy * cp, sp, -cy * cp), r: Weapon._r.set(cy, 0, -sy), u: Weapon._u.set(sy * sp, cp, cy * sp) };
   }
   muzzleWorld(ray, ws) {

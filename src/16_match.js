@@ -762,7 +762,7 @@ class Match {
     const K = this.kc; if (!K) return; this.kc = null;
     this.app.hud.killcam(false); this.app.hud.el.root.classList.remove('kcHide');
     this.playerModel.root.visible = false;
-    for (const b of this.bots) { b.model.root.visible = b.alive; if (b.alive) { b.model.head.visible = true; } }
+    for (const c of this.combatants) if (c.model) { c.model.root.visible = c.alive; if (c.alive) c.model.head.visible = true; } // (v74a friends too: one who came back while it ran stayed hidden from the host until his next life)
     for (const d of this.physics.dynamics) if (d.corpse && d.mesh) d.mesh.visible = true;
     const p = this.player;
     if (!p.alive && K.t !== null) p.respawnT = Math.min(p.respawnT, Math.max(0.3, CFG.respawn - p.deathT));
@@ -1240,7 +1240,7 @@ class Match {
       if (respawns) {
         hud.setDeathTimer(`RESPAWN IN ${Math.max(0, p.respawnT).toFixed(1)}s${this.nextSpawnLoadoutIndex !== null ? `  ·  下次配裝 ${LOADOUT_KEYS[this.nextSpawnLoadoutIndex]}` : ''}`);
       } else {
-        if (p.spectating && !p.spectating.alive) this.nextSpectate();
+        if (!p.spectating || !p.spectating.alive) this.nextSpectate(); // (v74a or nobody yet: he came back into a round he is out of)
         if (p.deathT > 1.6) { hud.showDeath(false); hud.spectate(p.spectating ? `觀戰中：${p.spectating.name} · 左鍵切換隊友 · 等待下一回合` : '全隊陣亡 · 等待下一回合'); }
         else hud.setDeathTimer('等待下一回合…');
       }

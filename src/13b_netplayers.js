@@ -96,8 +96,11 @@ class NetPlayer extends Human {
     this.arsenal.exitADS(); this.arsenal.trigger = false;
   }
   respawn(point, yaw) {
-    if (this.nextLoadout) { this.loadout = this.nextLoadout; this.nextLoadout = null; this.arsenal.rebuild(loadoutDefs(this.game.mode, this.loadout)); }
-    this.motor.teleport(point); this.life = (this.life || 0) + 1;
+    // v74a always back with his own guns, as on his own screen (Player.respawn): one picked up from the floor stayed on here, and the host went on
+    // firing it for him — he sprayed his rifle, single sniper shots counted
+    const queued = !!this.nextLoadout; if (queued) { this.loadout = this.nextLoadout; this.nextLoadout = null; }
+    const kit = loadoutDefs(this.game.mode, this.loadout); if (queued || kit.map((d) => d.id).join() !== this.arsenal.weapons.map((w) => w.def.id).join()) this.arsenal.rebuild(kit);
+    this.motor.teleport(point); this.eyeH = this.eyeHeight(); this.life = (this.life || 0) + 1;
     this.yaw = yaw; this.pitch = 0; this.aimPitch = 0; this.hp = 100; this.alive = true; this.spawnProtect = CFG.spawnProtect; this.carrying = false;
     this.slideT = 0; this.mantleT = 0; this.damageLog.clear(); this.game.refit(this);
     this.arsenal.resetLoadout();
