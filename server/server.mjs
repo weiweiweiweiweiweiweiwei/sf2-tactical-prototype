@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { FriendStore, RPC } from './friends.mjs';
@@ -28,6 +29,7 @@ function loadEnvFile(f) { // tiny .env reader (KEY=value lines), so no extra pac
   try { for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/)) { const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line); if (m && !line.trim().startsWith('#') && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); } } catch (e) { /* no .env: environment only */ }
 }
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+const pathOf = (req) => { try { return new URL(req.url, 'http://x').pathname; } catch (e) { return null; } }; // null: not an address
 const clientIp = (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '?';
 // an origin is allowed if listed (http://localhost and http://127.0.0.1 match any port), '*' is listed, or it is this server itself
 function originOk(req) {
@@ -88,31 +90,35 @@ function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname); if (rel.endsWith('/')) rel += 'index.html';
   const file = path.join(STATIC_DIR, rel);
   if (!file.startsWith(STATIC_DIR + path.sep) || /(^|[\\/])\.(?!well-known)/.test(path.relative(STATIC_DIR, file))) { res.writeHead(404); res.end(); return; } // no ../, no dot-files (.git, .env)
+  // the file is opened when it is this answer's turn on the connection, and closed with it
+  if (!res.socket) { res.once('socket', () => serveStatic(req, res, pathname)); return; }
   fs.stat(file, (err, st) => {
+    if (res.destroyed) return;
     if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
     const ext = path.extname(file).toLowerCase();
     res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600' });
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(file).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {});
   });
 }
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x'), ip = clientIp(req), json = (o, status = 200) => { res.writeHead(status, { ...cors(req), 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const at = pathOf(req), ip = clientIp(req), json = (o, status = 200) => { res.writeHead(status, { ...cors(req), 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   try {
-    if (url.pathname === '/healthz') return json({ ok: true, conns: wss.clients.size, rooms: lobbyCount(), players: friends.players.size });
-    if (url.pathname.startsWith('/api/')) {
+    if (at === null) return json({ message: 'bad request' }, 400);
+    if (at === '/healthz') return json({ ok: true, conns: wss.clients.size, rooms: lobbyCount(), players: friends.players.size });
+    if (at.startsWith('/api/')) {
       if (!originOk(req)) return json({ message: 'origin not allowed' }, 403);
       if (req.method === 'OPTIONS') { res.writeHead(204, cors(req)); res.end(); return; }
       if (req.method !== 'POST') return json({ message: 'POST only' }, 405);
       if (!allow('rpc', ip, LIMIT.rpcPerMin)) return json({ message: 'too many requests' }, 429);
-      if (url.pathname === '/api/turn') { try { return json(await turnServers()); } catch (e) { return json({ configured: true, iceServers: [], error: String(e.message).slice(0, 80) }, 502); } }
-      const m = /^\/api\/rpc\/(\w+)$/.exec(url.pathname), fn = m && RPC[m[1]];
+      if (at === '/api/turn') { try { return json(await turnServers()); } catch (e) { return json({ configured: true, iceServers: [], error: String(e.message).slice(0, 80) }, 502); } }
+      const m = /^\/api\/rpc\/(\w+)$/.exec(at), fn = m && Object.hasOwn(RPC, m[1]) && RPC[m[1]];
       if (!fn) return json({ message: 'unknown function' }, 404);
       if (fn === 'register' && !allow('register', ip, LIMIT.registerPerMin)) return json({ message: 'too many requests' }, 429);
       const body = await readBody(req);
       try { return json(friends[fn](body)); } catch (e) { return json({ message: e.message }, 400); }
     }
-    if (STATIC_DIR && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(req, res, url.pathname);
+    if (STATIC_DIR && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(req, res, at);
     res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('SF2 backend: /ws, /api/rpc/*, /api/turn, /healthz');
   } catch (e) { if (!res.headersSent) json({ message: e.message }, 400); }
 });
@@ -121,7 +127,7 @@ const server = http.createServer(async (req, res) => {
 // channel name → { members: Set<conn>, presence: Map<conn, { key, data }>, pushT }
 const channels = new Map();
 const lobbyCount = () => { const c = channels.get('sf2:lobby'); return c ? c.presence.size : 0; };
-function presenceState(c) { const st = {}; for (const { key, data } of c.presence.values()) (st[key] ||= []).push(data); return st; }
+function presenceState(c) { const st = Object.create(null); for (const { key, data } of c.presence.values()) (st[key] ||= []).push(data); return st; }
 function pushPresence(name) { // coalesce bursts (many hosts updating at once) into one message per channel every 100 ms
   const c = channels.get(name); if (!c || c.pushT) return;
   c.pushT = setTimeout(() => { c.pushT = null; const msg = JSON.stringify({ op: 'presence', ch: name, state: presenceState(c) }); for (const m of c.members) m.sendRaw(msg); }, 100);
@@ -132,11 +138,12 @@ function leave(conn, name) {
   if (c.presence.delete(conn)) pushPresence(name);
   if (!c.members.size) { clearTimeout(c.pushT); channels.delete(name); }
 }
-const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false, autoPong: false });
 const ipConns = new Map();
 server.on('upgrade', (req, socket, head) => {
-  const ip = clientIp(req), url = new URL(req.url, 'http://x');
-  if (url.pathname !== '/ws' || !originOk(req) || (ipConns.get(ip) || 0) >= LIMIT.connsPerIp) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+  socket.on('error', () => socket.destroy());
+  const ip = clientIp(req);
+  if (pathOf(req) !== '/ws' || !originOk(req) || (ipConns.get(ip) || 0) >= LIMIT.connsPerIp) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req, ip));
 });
 wss.on('connection', (ws, req, ip) => {
@@ -145,9 +152,12 @@ wss.on('connection', (ws, req, ip) => {
     sendRaw: (s) => { if (ws.readyState === 1 && ws.bufferedAmount < 1 << 20) ws.send(s); } };
   const send = (o) => conn.sendRaw(JSON.stringify(o));
   ws.on('pong', () => { conn.alive = true; });
-  ws.on('message', (raw) => {
-    const now = Date.now(); conn.tokens = Math.min(LIMIT.burst, conn.tokens + (now - conn.last) / 1000 * LIMIT.msgPerSec); conn.last = now;
-    if (--conn.tokens < 0) return; // flooding: drop
+  ws.on('ping', (d) => { if (spend() && ws.bufferedAmount < 1 << 16) ws.pong(d); }); // (counted like messages, LIMIT)
+  ws.on('error', () => {}); // (ws closes the connection itself, 'close' follows)
+  ws.on('message', (raw) => { try { onMessage(raw); } catch (e) { if (!conn.warned) { conn.warned = true; log('message dropped:', e.message); } } });
+  const spend = () => { const now = Date.now(); conn.tokens = Math.min(LIMIT.burst, conn.tokens + (now - conn.last) / 1000 * LIMIT.msgPerSec); conn.last = now; return --conn.tokens >= 0; };
+  const onMessage = (raw) => {
+    if (!spend()) return; // flooding: drop
     let m; try { m = JSON.parse(raw.toString()); } catch (e) { return; }
     if (!m || typeof m.ch !== 'string') { if (m && m.op === 'ping') send({ op: 'pong' }); return; }
     const name = m.ch;
@@ -178,7 +188,7 @@ wss.on('connection', (ws, req, ip) => {
       if (c.presence.delete(conn)) pushPresence(name);
       if (m.ref) send({ op: 'ok', ref: m.ref });
     }
-  });
+  };
   ws.on('close', () => {
     for (const name of [...conn.chans]) leave(conn, name); // a host that closes the tab leaves the room list at once
     const n = (ipConns.get(ip) || 1) - 1; if (n) ipConns.set(ip, n); else ipConns.delete(ip);
@@ -188,6 +198,10 @@ wss.on('connection', (ws, req, ip) => {
 // dead connections (laptop lid closed, Wi-Fi gone): ping every 25 s, drop if no pong by the next round
 setInterval(() => { for (const ws of wss.clients) { if (!ws._conn.alive) { ws.terminate(); continue; } ws._conn.alive = false; ws.ping(); } }, 25e3).unref();
 
+server.timeout = 60e3; // idle connections are closed after a minute; websockets have their own ping round
+server.on('error', (e) => { log('server:', e.message); if (!server.listening) process.exit(1); }); // (the port is taken: systemd tries again)
 server.listen(PORT, HOST, () => log(`SF2 backend on http://${HOST}:${PORT}  (ws /ws · data ${DATA_DIR}${STATIC_DIR ? ' · static ' + STATIC_DIR : ''} · origins ${ORIGINS.join(' ')})`));
 const stop = () => { log('shutting down'); friends.flush(); process.exit(0); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
+// anything unexpected is written to the log
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => log(ev, (e && e.stack) || e));
